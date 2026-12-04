@@ -584,7 +584,7 @@ function openSettings() {
   if (account.hosted) {
     $('#acct-email').textContent = account.session?.email || 'Signed in';
     $('#acct-usage').textContent = 'Checking today\'s answers…';
-    account.me().then(m => { if (m) $('#acct-usage').textContent = `${m.used} of ${m.quota} answers used today${m.role === 'admin' ? ' · admin' : ''}`; });
+    account.me().then(m => { if (m) { $('#acct-usage').textContent = `${m.used} of ${m.quota} answers used today${m.role === 'admin' ? ' · admin' : ''}`; showAdminLinks(m.role === 'admin'); } });
   } else renderProviders();
   renderLearner();
   if (!dlg.open) dlg.showModal();
@@ -1326,6 +1326,7 @@ $('#auth-form').onsubmit = async e => {
     else await account.login(email, password);
     $('#auth').classList.add('hidden');
     $('#au-pass').value = '';
+    account.me().then(m => showAdminLinks(m?.role === 'admin'));
     (afterAuth || startApp)();
   } catch (err) { $('#au-msg').textContent = err.message; }
   $('#au-go').disabled = false;
@@ -1353,10 +1354,18 @@ async function startApp() {
   else showLibrary();
 }
 
+// Admin accounts get a way into the admin panel from the app.
+function showAdminLinks(isAdmin) {
+  $('#admin-link').classList.toggle('hidden', !isAdmin);
+  $('#acct-admin').classList.toggle('hidden', !isAdmin);
+}
+
 (async function boot() {
   await account.detect();
   if (account.hosted) {
-    if (!account.signedIn || !(await account.me())) return showAuth();
+    const me = account.signedIn ? await account.me() : null;
+    if (!me) return showAuth();
+    showAdminLinks(me.role === 'admin');
   }
   startApp();
 })();

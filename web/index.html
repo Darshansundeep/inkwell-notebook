@@ -45,6 +45,7 @@
     </div>
     <div class="spacer"></div>
     <button id="lib-settings" class="icon round" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
+    <a id="admin-link" class="btn hidden" href="/admin"><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg>Admin panel</a>
     <button id="dash-btn" class="btn"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>My learning</button>
     <button id="new-nb" class="btn primary"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New notebook</button>
   </header>
@@ -222,7 +223,7 @@
 
   <div id="acct-section" class="hidden">
     <h4>Account</h4>
-    <div class="prov"><div class="info"><b id="acct-email"></b><small id="acct-usage"></small></div><button class="btn" id="acct-signout">Sign out</button></div>
+    <div class="prov"><div class="info"><b id="acct-email"></b><small id="acct-usage"></small></div><a class="btn hidden" id="acct-admin" href="/admin">Admin panel</a><button class="btn" id="acct-signout">Sign out</button></div>
   </div>
   <div id="models-section">
   <h4>AI models</h4>
