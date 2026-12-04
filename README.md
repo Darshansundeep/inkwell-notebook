@@ -84,16 +84,16 @@ Use **Test** next to each model to check it.
 
 ## Using it
 
-- **Ask:** type in the question bar at the top, dictate, or write in it with Apple Pencil (iPadOS Scribble turns
-  handwriting into text), then tap **Start**. The answer is written below your last ink with a diagram when it
-  helps, and continues on a new page if needed.
-- **Paper:** Ruled, Plain, 4-line practice (handwriting practice; the AI writes inside the lines as a model to
-  copy), Grid, Dots, Board (chalkboard with chalk-coloured AI writing). Choose it for a new notebook, or per page
-  from the **⋯** menu.
+- **Ask:** write your question on the page (for example "explain photosynthesis") and tap **Start**. Inkwell reads
+  everything written since its last answer on that page (or what you circled with the lasso) and writes the answer
+  right below it, with a diagram when it helps. This needs a vision model; for text-only models use
+  **⋯ → Type a question instead**.
+- **Paper:** tap the **paper button** in the toolbar: Ruled, Plain, 4-line (handwriting practice; the AI writes
+  inside the lines as a model to copy), Grid, Dots, Board (chalkboard with chalk-coloured AI writing). Apply it to
+  one page or the whole notebook.
 - **Pens:** pen, pencil, marker, highlighter, eraser, lasso. After the Pencil is used once, fingers only scroll
   and zoom.
-- **Lasso:** move, resize, recolour, delete, **Explain this**, or **Ask about it** (attaches the ink to the
-  question bar).
+- **Lasso:** move, resize, recolour, delete, or **Explain this**.
 - **Settings:** handwriting style, writing speed, AI ink colour, read aloud.
 - **Export:** page as PNG, notebook as PDF (via the print sheet).
 

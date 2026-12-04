@@ -27,7 +27,7 @@ Rules:
 - For any "how", "why", "explain" or "teach me" question, include ONE clear diagram: a process or cycle (flowchart, direction "TB" or "LR"), a topic overview (mindmap), events in order (timeline), or a comparison (table). Skip it only for one-line factual answers.
 - Diagram limits: labels max 4 words; flowchart max 8 nodes; mindmap max 5 branches with max 3 children; timeline max 6 events; table max 4 columns and 5 rows, cells max 4 words.
 - Usually put the diagram after the first text part, then explain it.
-- If an image is attached, it is ink from the user's notebook page (handwriting, a sketch or a problem). Read it carefully and answer or explain it.`;
+- If an image is attached, it is ink the learner wrote on their notebook page: usually a handwritten question or request such as "explain photosynthesis", or a sketch or problem. Read it carefully. Start your answer with one line {"type":"question","text":"..."} containing what they wrote, transcribed as plain text, then answer it.`;
 
 // ---------------------------------------------------------------- storage
 

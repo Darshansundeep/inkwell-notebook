@@ -99,6 +99,7 @@ export class MagicWriter {
   layoutPart(s, part) {
     const type = String(part.type || '').toLowerCase();
     if (type === 'memory') { memories.add(part.note || part.text, 'ai'); return; }
+    if (type === 'question') { if (!s.question) s.question = String(part.text || '').slice(0, 300); return; }
     if (type === 'diagram' || part.kind) return this.layoutDiagram(s, part);
     const text = String(part.text ?? part.content ?? '').trim();
     if (!text) return;

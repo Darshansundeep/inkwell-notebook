@@ -5,9 +5,13 @@ import { profile, memories, LEVELS, STYLES, levelForAge } from './profile.js';
 import { store } from './store.js';
 import { Editor } from './editor.js';
 import { MagicWriter } from './ai.js';
-import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage } from './ink.js';
+import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds } from './ink.js';
 
-const TEMPLATES = [['lined', 'Ruled'], ['blank', 'Plain'], ['fourline', '4-line'], ['grid', 'Grid'], ['dot', 'Dots'], ['board', 'Board']];
+const TEMPLATES = [
+  ['lined', 'Ruled', 'Everyday notes'], ['blank', 'Plain', 'Draw freely'], ['fourline', '4-line', 'Handwriting practice'],
+  ['grid', 'Grid', 'Maths and diagrams'], ['dot', 'Dots', 'Bullet journal'], ['board', 'Board', 'Chalkboard lessons'],
+];
+const tplName = t => (TEMPLATES.find(x => x[0] === t) || TEMPLATES[0])[1];
 const TOOL_DEFAULTS = {
   pen: { color: COLORS[0], size: 0 }, pencil: { color: COLORS[1], size: 0 },
   marker: { color: COLORS[2], size: 1 }, highlighter: { color: COLORS[7], size: 1 },
@@ -37,7 +41,7 @@ app.narrate = text => {
 app.aiStatus = text => {
   $('#ai-status').classList.toggle('hidden', !text);
   if (text) $('#ai-status-text').textContent = text;
-  $('#ask-go').disabled = !!text;
+  $('#start-btn').disabled = !!text;
 };
 
 // ---------------------------------------------------------------- saving
@@ -63,48 +67,64 @@ window.addEventListener('pagehide', () => flushSave());
 async function showLibrary() {
   writer.stop();
   editor.clearSelection();
+  closePops();
   await flushSave();
   app.nb = null;
   $('#editor').classList.add('hidden');
   $('#library').classList.remove('hidden');
   const grid = $('#nb-grid');
-  grid.replaceChildren();
-  grid.append(h('div', { class: 'nb-card' },
-    h('button', { class: 'nb-cover nb-new', onclick: () => openNewNotebook() }, h('div', {}, h('span', {}, '+'), 'New notebook'))));
+  grid.replaceChildren(h('div', { class: 'nb-card' },
+    h('button', { class: 'nb-cover nb-new', onclick: () => openNewNotebook(), html: '<div><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New notebook</div>' })));
   for (const nb of await store.listNotebooks()) {
+    const more = h('button', { class: 'icon', title: 'Options', html: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>' });
+    more.onclick = e => { e.stopPropagation(); notebookMenu(nb, more); };
     grid.append(h('div', { class: 'nb-card' },
-      h('button', { class: 'nb-cover', onclick: () => openNotebook(nb.id) }, nb.cover ? h('img', { src: nb.cover, alt: '' }) : null),
+      h('button', { class: 'nb-cover', onclick: () => openNotebook(nb.id) }, nb.cover ? h('img', { src: nb.cover, alt: '' }) : tplPreview(nb.template, 168, 224)),
       h('div', { class: 'nb-meta' },
-        h('div', {}, h('b', {}, nb.title), h('small', {}, `${nb.pageIds.length} page${nb.pageIds.length === 1 ? '' : 's'} · ${fmtDate(nb.updated)}`)),
-        h('button', { class: 'icon', title: 'Rename or delete', html: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>', onclick: () => notebookMenu(nb) }))));
+        h('div', {}, h('b', {}, nb.title), h('small', {}, `${nb.pageIds.length} page${nb.pageIds.length === 1 ? '' : 's'} · ${tplName(nb.template)} · ${fmtDate(nb.updated)}`)),
+        more)));
   }
 }
 
-async function notebookMenu(nb) {
-  const name = prompt(`Rename "${nb.title}" (or type DELETE to delete it):`, nb.title);
-  if (name == null) return;
-  if (name.trim() === 'DELETE') {
-    if (!confirm(`Delete "${nb.title}" and all ${nb.pageIds.length} pages? This cannot be undone.`)) return;
-    await store.deleteNotebook(nb);
-  } else if (name.trim()) {
-    nb.title = name.trim(); await store.putNotebook(nb);
-  }
-  showLibrary();
+function notebookMenu(nb, anchor) {
+  const m = $('#nb-menu');
+  m.replaceChildren(
+    h('button', { onclick: () => { closePops(); openNotebook(nb.id); }, html: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h12v18H6a2 2 0 01-2-2z"/><path d="M8 7h6"/></svg>Open' }),
+    h('button', { onclick: () => { closePops(); renameNotebook(nb).then(showLibrary); }, html: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Rename' }),
+    h('hr'),
+    h('button', { class: 'danger', onclick: async () => {
+      closePops();
+      if (!confirm(`Delete "${nb.title}" and its ${nb.pageIds.length} page${nb.pageIds.length === 1 ? '' : 's'}? This cannot be undone.`)) return;
+      await store.deleteNotebook(nb);
+      if (localStorage.getItem('inkwell.last') === nb.id) localStorage.removeItem('inkwell.last');
+      showLibrary();
+    }, html: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Delete' }));
+  $('#library').append(m);
+  openPop(m, anchor);
 }
 
-function tplPreview(t, w = 36, hgt = 48) {
+async function renameNotebook(nb) {
+  const name = prompt('Notebook name', nb.title);
+  if (name == null || !name.trim()) return;
+  nb.title = name.trim().slice(0, 60);
+  await store.putNotebook(nb);
+  if (app.nb?.id === nb.id) $('#nb-title').textContent = nb.title;
+}
+$('#new-nb').onclick = () => openNewNotebook();
+
+function tplPreview(t, w = 66, hgt = 88) {
   const c = h('canvas', { width: w * 2, height: hgt * 2 });
   const ctx = c.getContext('2d');
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, c.width, c.height);
-  ctx.scale(c.width / PAGE_W, c.width / PAGE_W);
-  ctx.lineWidth = 6;
-  drawTemplate(ctx, t);
+  const k = c.width / PAGE_W;
+  ctx.scale(k, k);
+  drawTemplate(ctx, t, 0, 1872, Math.max(1, 0.9 / k));
   return c;
 }
 
 function tplButtons(container, current, onPick) {
-  container.replaceChildren(...TEMPLATES.map(([t, label]) =>
-    h('button', { type: 'button', class: 'tpl' + (t === current ? ' active' : ''), onclick: () => onPick(t) }, tplPreview(t), label)));
+  container.replaceChildren(...TEMPLATES.map(([t, label, desc]) =>
+    h('button', { type: 'button', class: 'tpl' + (t === current ? ' active' : ''), onclick: () => onPick(t) }, tplPreview(t), h('b', {}, label), h('small', {}, desc))));
 }
 
 function openNewNotebook() {
@@ -146,6 +166,7 @@ async function openNotebook(id) {
   $('#library').classList.add('hidden');
   $('#editor').classList.remove('hidden');
   $('#nb-title').textContent = nb.title;
+  closePops();
   await goToPage(Math.min(nb.lastPage || 0, nb.pageIds.length - 1));
 }
 
@@ -168,6 +189,7 @@ async function goToPage(i) {
   nb.lastPage = i;
   editor.setPage(page);
   updatePageInd();
+  updatePaperBtn();
   if (!$('#pages-panel').classList.contains('hidden')) renderPagesPanel();
 }
 
@@ -246,34 +268,78 @@ function setTool(tool) {
   const pref = app.toolPrefs[tool];
   if (pref) { editor.color = pref.color; editor.size = SIZES[pref.size] * (tool === 'highlighter' ? 1.2 : 1); }
   $$('#tools .tool').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
-  renderColorBar(); renderSizes();
+  $('#ink-btn').classList.toggle('hidden', !pref);
+  $('#ink-btn').previousElementSibling.classList.toggle('hidden', !pref);
+  if (pref) $('#ink-dot').style.background = pref.color;
+  if (!$('#ink-pop').classList.contains('hidden')) renderInkPop();
 }
 function savePrefs() { localStorage.setItem('inkwell.tools', JSON.stringify(app.toolPrefs)); }
 
 function swatch(color, active, onclick) {
   return h('button', { class: 'swatch' + (active ? ' active' : ''), title: color, onclick }, h('i', { style: { background: color } }));
 }
-function renderColorBar() {
+
+// ---- popovers: one open at a time, closed by tapping elsewhere
+function closePops() { $$('.popover').forEach(p => p.classList.add('hidden')); }
+function openPop(pop, anchor) {
+  const wasOpen = !pop.classList.contains('hidden') && pop._anchor === anchor;
+  closePops();
+  if (wasOpen) return false;
+  pop._anchor = anchor;
+  pop.classList.remove('hidden');
+  const a = anchor.getBoundingClientRect(), r = pop.getBoundingClientRect();
+  const left = Math.max(8, Math.min(innerWidth - r.width - 8, a.left + a.width / 2 - r.width / 2));
+  pop.style.left = left + 'px';
+  pop.style.top = Math.min(innerHeight - r.height - 8, a.bottom + 8) + 'px';
+  return true;
+}
+document.addEventListener('pointerdown', e => {
+  if (e.target.closest('.popover') || e.target.closest('[data-pop]')) return;
+  const open = $$('.popover').some(p => !p.classList.contains('hidden'));
+  closePops();
+  if (open && e.target.closest('#stage')) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+
+// ---- colour & thickness
+function renderInkPop() {
   const pref = app.toolPrefs[editor.tool];
-  $('#colors').classList.toggle('hidden', !pref);
-  $('#sizes').classList.toggle('hidden', !pref);
   if (!pref) return;
-  $('#colors').replaceChildren(...COLORS.map(c => swatch(c, c === pref.color, () => {
-    pref.color = c; editor.color = c; savePrefs(); renderColorBar();
+  $('#ink-colors').replaceChildren(...COLORS.map(c => swatch(c, c === pref.color, () => {
+    pref.color = c; savePrefs(); setTool(editor.tool);
   })));
-}
-function renderSizes() {
-  const pref = app.toolPrefs[editor.tool];
-  if (!pref) return;
-  $('#sizes').replaceChildren(...SIZES.map((s, i) => h('button', { class: 'size' + (i === pref.size ? ' active' : ''), title: ['Fine', 'Medium', 'Bold'][i], onclick: () => {
+  $('#ink-sizes').replaceChildren(...SIZES.map((sz, i) => h('button', { class: 'size' + (i === pref.size ? ' active' : ''), title: ['Fine', 'Medium', 'Bold'][i], onclick: () => {
     pref.size = i; savePrefs(); setTool(editor.tool);
-  } }, h('i', { style: { width: `${4 + i * 3}px`, height: `${4 + i * 3}px` } }))));
+  } }, h('i', { style: { height: `${2 + i * 3}px`, background: pref.color } }))));
 }
+$('#ink-btn').dataset.pop = '1';
+$('#ink-btn').onclick = () => { if (openPop($('#ink-pop'), $('#ink-btn'))) renderInkPop(); };
+
+// ---- paper
+function updatePaperBtn() {
+  const t = editor.page?.template || 'lined';
+  $('#paper-name').textContent = tplName(t);
+  $('#paper-icon').replaceChildren(tplPreview(t, 26, 34));
+}
+function renderPaperPop() {
+  tplButtons($('#paper-grid'), editor.page.template, async t => {
+    if ($('#paper-all').checked) {
+      for (const id of app.nb.pageIds) { const pg = await getPage(id); if (pg.template !== t) { pg.template = t; app.queueSave(pg); } }
+    }
+    app.nb.template = t; // new pages use it too
+    editor.setTemplate(t);
+    updatePaperBtn();
+    renderPaperPop();
+    store.putNotebook(app.nb);
+  });
+}
+$('#paper-btn').dataset.pop = '1';
+$('#paper-btn').onclick = () => { if (openPop($('#paper-pop'), $('#paper-btn'))) renderPaperPop(); };
 
 $$('#tools .tool').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 $('#undo').onclick = () => editor.undo();
 $('#redo').onclick = () => editor.redo();
 $('#back').onclick = () => showLibrary();
+$('#nb-title').onclick = () => renameNotebook(app.nb);
 $('#prev-page').onclick = () => goToPage(app.pageIdx - 1);
 $('#next-page').onclick = async () => {
   if (app.pageIdx === app.nb.pageIds.length - 1) await insertPage(app.pageIdx + 1);
@@ -283,30 +349,21 @@ $('#add-page').onclick = async () => { await insertPage(app.pageIdx + 1); goToPa
 $('#page-ind').onclick = () => { $('#pages-panel').classList.remove('hidden'); renderPagesPanel(); };
 $('#pages-close').onclick = () => $('#pages-panel').classList.add('hidden');
 
-// "More" menu
-$('#more').onclick = e => {
-  e.stopPropagation();
-  const m = $('#more-menu');
-  if (!m.classList.contains('hidden')) return m.classList.add('hidden');
-  tplButtons($('#tpl-row'), editor.page.template, t => { editor.setTemplate(t); m.classList.add('hidden'); });
-  m.classList.remove('hidden');
-};
-document.addEventListener('pointerdown', e => {
-  const m = $('#more-menu');
-  if (!m.classList.contains('hidden') && !m.contains(e.target) && !$('#more').contains(e.target)) m.classList.add('hidden');
-});
+// ---- more menu
+$('#more').dataset.pop = '1';
+$('#more').onclick = () => openPop($('#more-menu'), $('#more'));
 $('#more-menu').addEventListener('click', async e => {
   const act = e.target.closest('button[data-act]')?.dataset.act;
   if (!act) return;
-  $('#more-menu').classList.add('hidden');
-  if (act === 'png') exportPNG();
+  closePops();
+  if (act === 'type') openTypeDialog();
+  else if (act === 'png') exportPNG();
   else if (act === 'pdf') exportPDF();
   else if (act === 'clear') {
     if (!editor.page.strokes.length || !confirm('Clear everything on this page? (You can undo.)')) return;
     editor.clearSelection(); editor.pushHistory(); editor.page.strokes = []; editor.page.chat = [];
     editor.rebuildCache(); editor.changed();
   } else if (act === 'delete-page') deleteCurrentPage();
-  else if (act === 'settings') openSettings();
 });
 
 // Keyboard shortcuts (handy with a Magic Keyboard or on a desktop browser)
@@ -336,12 +393,12 @@ $('#sel-menu').addEventListener('click', e => {
   const act = e.target.closest('button[data-act]')?.dataset.act;
   if (!act) return;
   if (act === 'delete') editor.deleteSelection();
-  else if (act === 'explain' || act === 'ask') {
+  else if (act === 'explain') {
     if (!checkVision()) return;
     const image = editor.selectionImage();
     const anchorY = editor.selBox()[3];
-    if (act === 'explain') { editor.clearSelection(); runAsk({ question: 'Explain this.', image, anchorY }); }
-    else openAsk({ image, anchorY });
+    editor.clearSelection();
+    runAsk({ question: '', image, anchorY });
   }
 });
 
@@ -359,68 +416,52 @@ function checkVision() {
   return true;
 }
 
-// ---------------------------------------------------------------- ask bar
-
-let attachment = null; // { image, anchorY } from a lasso selection
-function setAttachment(att) {
-  attachment = att;
-  $('#ask-att').classList.toggle('hidden', !att);
-  if (att) $('#ask-att img').src = att.image;
-  $('#ask-q').placeholder = att ? 'What should I explain about this? (Leave empty to just read and answer it)' : 'What do you want to learn? Type, dictate, or write here';
-}
-$('#ask-att-x').onclick = () => setAttachment(null);
+// ---------------------------------------------------------------- Start: read the handwritten question
 
 function runAsk(opts) {
   if (writer.busy) return toast('Still writing the last answer…');
-  if (!currentProvider()) { toast('First add an AI model in Settings.', 4000); openSettings(); return; }
+  if (!currentProvider()) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   $('#feedback').classList.add('hidden');
   writer.ask(opts);
 }
 
-// "Ask about it…" from the lasso menu: attach the ink and jump to the question bar.
-function openAsk({ image, anchorY }) {
-  setAttachment({ image, anchorY });
-  $('#ask-q').focus();
+// The question is the ink written since the AI's last answer on this page (or the lasso selection).
+function questionInk() {
+  if (editor.sel) return editor.selTransformed();
+  const S = editor.page.strokes, out = [];
+  for (let i = S.length - 1; i >= 0 && !S[i].ai; i--) out.unshift(S[i]);
+  return out;
 }
 
-$('#askbar').onsubmit = e => {
-  e.preventDefault();
-  const q = $('#ask-q').value.trim();
-  if (!q && !attachment) { $('#ask-q').focus(); return toast('Write or type a question first.'); }
-  recognition?.stop();
-  $('#ask-q').blur();
+$('#start-btn').onclick = () => {
+  if (writer.busy) return;
+  const p = currentProvider();
+  if (!p) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
+  const strokes = questionInk();
+  if (!strokes.length) return toast('Write your question on the page, then tap Start.');
+  if (!p.vision) return toast(`"${p.name}" can't read handwriting. Choose a vision model in Settings, or use ⋯ → Type a question instead.`, 8000);
+  const image = strokesImage(strokes, editor.page.template);
+  const anchorY = unionBounds(strokes)[3];
   editor.clearSelection();
-  runAsk({ question: q, image: attachment?.image, anchorY: attachment?.anchorY });
-  $('#ask-q').value = '';
-  setAttachment(null);
+  runAsk({ question: '', image, anchorY });
 };
 
-let recognition = null;
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-$('#ask-mic').classList.toggle('hidden', !(SR && window.isSecureContext));
-$('#ask-mic').onclick = () => {
-  if (recognition) { recognition.stop(); return; }
-  recognition = new SR();
-  recognition.lang = navigator.language || 'en-US';
-  recognition.interimResults = true;
-  const base = $('#ask-q').value;
-  recognition.onresult = ev => { $('#ask-q').value = (base + ' ' + [...ev.results].map(r => r[0].transcript).join('')).trim(); };
-  recognition.onend = () => { recognition = null; $('#ask-mic').classList.remove('rec'); };
-  recognition.start();
-  $('#ask-mic').classList.add('rec');
-};
+function openTypeDialog() {
+  const dlg = $('#type-dlg');
+  $('#type-q').value = '';
+  $('#type-cancel').onclick = () => dlg.close();
+  $('#type-form').onsubmit = e => {
+    e.preventDefault();
+    const q = $('#type-q').value.trim();
+    if (!q) return;
+    dlg.close();
+    runAsk({ question: q });
+  };
+  dlg.showModal();
+  setTimeout(() => $('#type-q').focus(), 60);
+}
 $('#ai-skip').onclick = () => writer.skip();
 $('#ai-stop').onclick = () => writer.stop();
-
-function fillProviderSelect() {
-  const sel = $('#ask-provider'), list = providerStore.list(), cur = currentProvider();
-  sel.replaceChildren(...list.map(p => h('option', { value: p.id, selected: p === cur || (cur && p.id === cur.id) }, p.name)));
-  if (!list.length) sel.append(h('option', { value: '' }, 'No model yet'));
-  sel.onchange = () => {
-    if (!sel.value) return openSettings();
-    settings.set('providerId', sel.value);
-  };
-}
 
 // ---------------------------------------------------------------- export
 
@@ -469,7 +510,7 @@ function openSettings() {
 }
 $('#lib-settings').onclick = openSettings;
 $('#settings-btn').onclick = openSettings;
-$('#settings-done').onclick = () => { $('#settings-dlg').close(); fillProviderSelect(); };
+$('#settings-done').onclick = () => $('#settings-dlg').close();
 $('#set-font').onchange = e => settings.set('font', e.target.value);
 $('#set-speed').onchange = e => settings.set('speed', e.target.value);
 $('#set-writeq').onchange = e => settings.set('writeQuestion', e.target.checked);
@@ -483,7 +524,7 @@ function renderProviders() {
   $('#prov-list').replaceChildren(...list.map(p => {
     const status = h('span', {});
     return h('div', { class: 'prov' },
-      h('input', { type: 'radio', name: 'prov', checked: cur && p.id === cur.id, onchange: () => { settings.set('providerId', p.id); fillProviderSelect(); } }),
+      h('input', { type: 'radio', name: 'prov', checked: cur && p.id === cur.id, onchange: () => settings.set('providerId', p.id) }),
       h('div', { class: 'info' }, h('b', {}, p.name), h('small', {}, `${p.model} · ${p.baseUrl}`),
         h('div', {}, h('span', { class: 'badge' }, p.type === 'anthropic' ? 'Anthropic' : 'OpenAI-compatible'),
           p.vision ? h('span', { class: 'badge ok' }, 'vision') : null,
@@ -501,7 +542,6 @@ function renderProviders() {
       h('button', { class: 'btn', onclick: () => editProvider(p) }, 'Edit'));
   }));
   if (!list.length) $('#prov-list').append(h('p', { class: 'hint' }, 'No models yet. Tap "Add model" to connect your vLLM server, Ollama, OpenAI, Anthropic or any OpenAI-compatible endpoint.'));
-  fillProviderSelect();
 }
 
 function editProvider(p) {
@@ -675,7 +715,7 @@ $('#feedback').addEventListener('click', e => {
 
 (async function start() {
   setTool('pen');
-  fillProviderSelect();
+  updatePaperBtn();
   if (!profile.get()) setTimeout(() => openProfile(true), 400);
   let nbs = await store.listNotebooks();
   if (!nbs.length) { await createNotebook('My notebook', 'lined'); nbs = await store.listNotebooks(); }

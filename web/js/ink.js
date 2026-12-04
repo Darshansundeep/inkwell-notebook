@@ -97,11 +97,12 @@ export function drawStrokes(ctx, strokes, clip) {
   }
 }
 
-export function drawTemplate(ctx, template, y0 = 0, y1 = PAGE_H) {
+// boost thickens lines and dots for small previews.
+export function drawTemplate(ctx, template, y0 = 0, y1 = PAGE_H, boost = 1) {
   ctx.save();
   if (template === 'board') {
     ctx.fillStyle = BOARD; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 1.4 * boost;
     ctx.beginPath();
     for (let y = TOP; y < PAGE_H - 40; y += LINE) if (y >= y0 - 2 && y <= y1 + 2) { ctx.moveTo(0, y); ctx.lineTo(PAGE_W, y); }
     ctx.stroke();
@@ -109,23 +110,23 @@ export function drawTemplate(ctx, template, y0 = 0, y1 = PAGE_H) {
     const { pitch, band } = PRACTICE;
     for (let b = TOP + 40; b < PAGE_H - 60; b += pitch) {
       if (b + band * 1.2 < y0 || b - band * 2.2 > y1) continue;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.6 * boost;
       ctx.strokeStyle = '#9db8dd';
       ctx.beginPath(); ctx.moveTo(0, b - band * 2); ctx.lineTo(PAGE_W, b - band * 2); ctx.moveTo(0, b + band); ctx.lineTo(PAGE_W, b + band); ctx.stroke();
       ctx.strokeStyle = '#e59a9a';
       ctx.beginPath(); ctx.moveTo(0, b - band); ctx.lineTo(PAGE_W, b - band); ctx.moveTo(0, b); ctx.lineTo(PAGE_W, b); ctx.stroke();
     }
-    ctx.strokeStyle = '#ebbcbc'; ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#ebbcbc'; ctx.lineWidth = 1.6 * boost;
     ctx.beginPath(); ctx.moveTo(MARGIN_X - 28, 0); ctx.lineTo(MARGIN_X - 28, PAGE_H); ctx.stroke();
   } else if (template === 'lined') {
-    ctx.strokeStyle = '#c8d5e6'; ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#c8d5e6'; ctx.lineWidth = 1.6 * boost;
     ctx.beginPath();
     for (let y = TOP; y < PAGE_H - 40; y += LINE) if (y >= y0 - 2 && y <= y1 + 2) { ctx.moveTo(0, y); ctx.lineTo(PAGE_W, y); }
     ctx.stroke();
     ctx.strokeStyle = '#ebbcbc'; ctx.beginPath(); ctx.moveTo(MARGIN_X - 28, 0); ctx.lineTo(MARGIN_X - 28, PAGE_H); ctx.stroke();
   } else if (template === 'grid') {
     const g = LINE / 1.5;
-    ctx.strokeStyle = '#dde3ea'; ctx.lineWidth = 1.3;
+    ctx.strokeStyle = '#dde3ea'; ctx.lineWidth = 1.3 * boost;
     ctx.beginPath();
     for (let x = g; x < PAGE_W; x += g) { ctx.moveTo(x, Math.max(0, y0)); ctx.lineTo(x, Math.min(PAGE_H, y1)); }
     for (let y = g; y < PAGE_H; y += g) if (y >= y0 - 2 && y <= y1 + 2) { ctx.moveTo(0, y); ctx.lineTo(PAGE_W, y); }
@@ -135,7 +136,7 @@ export function drawTemplate(ctx, template, y0 = 0, y1 = PAGE_H) {
     ctx.fillStyle = '#b8b3a8';
     for (let y = g; y < PAGE_H; y += g) {
       if (y < y0 - 4 || y > y1 + 4) continue;
-      for (let x = g; x < PAGE_W; x += g) { ctx.beginPath(); ctx.arc(x, y, 2.1, 0, Math.PI * 2); ctx.fill(); }
+      for (let x = g; x < PAGE_W; x += g) { ctx.beginPath(); ctx.arc(x, y, 2.1 * boost, 0, Math.PI * 2); ctx.fill(); }
     }
   }
   ctx.restore();
@@ -199,4 +200,19 @@ export function renderPage(page, width, { background = true } = {}) {
   if (background) { ctx.fillStyle = PAPER; ctx.fillRect(0, 0, PAGE_W, PAGE_H); drawTemplate(ctx, page.template); }
   drawStrokes(ctx, page.strokes);
   return c;
+}
+
+// PNG of some strokes on the page's background colour, for vision models.
+export function strokesImage(strokes, template, maxSide = 1100) {
+  const [x0, y0, x1, y1] = unionBounds(strokes);
+  const pad = 24, w = x1 - x0 + pad * 2, h = y1 - y0 + pad * 2;
+  const k = Math.min(2, maxSide / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = template === 'board' ? BOARD : '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.setTransform(k, 0, 0, k, (pad - x0) * k, (pad - y0) * k);
+  drawStrokes(ctx, strokes);
+  return c.toDataURL('image/png');
 }

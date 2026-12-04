@@ -3,7 +3,7 @@
 // ai (the magic writer's pen), overlay (lasso and selection).
 import {
   PAGE_W, PAGE_H, PAPER, DESK, TOOLS, SIZES, COLORS,
-  makeStroke, drawStroke, drawStrokes, drawTemplate, hitStroke, pointInPoly, transformStroke, unionBounds,
+  makeStroke, drawStroke, drawStrokes, drawTemplate, hitStroke, pointInPoly, transformStroke, unionBounds, strokesImage,
 } from './ink.js';
 import { clamp } from './util.js';
 
@@ -496,19 +496,8 @@ export class Editor {
     this.select(fresh);
     this.changed();
   }
-  // PNG of the selected ink on white, for vision models.
-  selectionImage(maxSide = 1100) {
-    if (!this.sel) return null;
-    const strokes = this.selTransformed();
-    const [x0, y0, x1, y1] = unionBounds(strokes);
-    const pad = 24, w = x1 - x0 + pad * 2, h = y1 - y0 + pad * 2;
-    const k = Math.min(2, maxSide / Math.max(w, h));
-    const c = document.createElement('canvas');
-    c.width = Math.round(w * k); c.height = Math.round(h * k);
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-    ctx.setTransform(k, 0, 0, k, (pad - x0) * k, (pad - y0) * k);
-    drawStrokes(ctx, strokes);
-    return c.toDataURL('image/png');
+  // PNG of the selected ink, for vision models.
+  selectionImage() {
+    return this.sel ? strokesImage(this.selTransformed(), this.page.template) : null;
   }
 }
