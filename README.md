@@ -1,0 +1,102 @@
+# Inkwell: AI colour notebook for iPad
+
+A paper-like colour notebook where an AI teaches by writing on the page in animated handwriting and sketching
+diagrams by hand, adapted to the learner's age and level. It's an installable web app (PWA): releases are hosted on
+GitHub Pages, you install it once from Safari, and it then runs full-screen and offline like an app.
+
+## Install on the iPad
+
+1. Open the GitHub Pages address of this repo in **Safari**, e.g. `https://<user>.github.io/<repo>/`.
+2. Tap **Share → Add to Home Screen → Add**.
+3. Open **Inkwell** from the home screen. On first launch it asks who is learning, then for an AI model.
+
+When a new release is published, the app shows **"A new version is ready · Update now"**. You can also check in
+**Settings → About → Check for updates**.
+
+## Publish a release
+
+Publishing a GitHub Release deploys that version to GitHub Pages and attaches a zip of the app to the release:
+
+```bash
+gh release create v0.2.0 --generate-notes
+```
+
+One-time setup: in the repo go to **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+The workflow is in `.github/workflows/release.yml`. It stamps the tag into the app, so every release becomes a new
+offline cache and triggers the update prompt.
+
+## Connect AI models (on the iPad)
+
+**Settings (gear) → AI models → Add model.** The app calls the model directly from the iPad, and keys are stored
+only on that device.
+
+| Type | Works with |
+|---|---|
+| OpenAI-compatible (`/chat/completions`) | vLLM (e.g. on the DGX Spark), Ollama, LM Studio, llama.cpp server, OpenAI, OpenRouter, Groq, Together |
+| Anthropic | Anthropic Messages API |
+
+Requirements for a direct connection from the installed (https) app:
+
+- **The endpoint must be https.** Safari blocks plain `http://` calls from an https page. For a server on your own
+  network, the simplest way is Tailscale on the server and the iPad, then `tailscale serve --bg 8000` on the
+  server (gives `https://<machine>.<tailnet>.ts.net`). A Cloudflare Tunnel also works.
+- **The endpoint must allow browser requests (CORS).** vLLM allows them by default. For Ollama, set
+  `OLLAMA_ORIGINS="*"`.
+- Tick **Vision** for models that can read images; that enables "Explain this" on lassoed handwriting.
+
+Use **Test** next to each model to check it.
+
+## Learner profile and memories
+
+- **First launch** asks for name, age, starting level, interests and learning style. Age picks a level
+  automatically (a 7–8-year-old gets very simple, step-by-step explanations; adults can start from the basics or go
+  advanced). Change it any time in **Settings → Learner**.
+- **Memories:** the AI saves short notes when it learns something lasting about the learner (interests, what they
+  find hard). After each answer, **Too hard / Just right / Too easy** tunes the level. Profile, memories and tuning
+  are sent with every question. You can view, add and delete memories in Settings. Everything is stored on the iPad.
+
+## Using it
+
+- **Ask:** type in the question bar at the top, dictate, or write in it with Apple Pencil (iPadOS Scribble turns
+  handwriting into text), then tap **Start**. The answer is written below your last ink with a diagram when it
+  helps, and continues on a new page if needed.
+- **Paper:** Ruled, Plain, 4-line practice (handwriting practice; the AI writes inside the lines as a model to
+  copy), Grid, Dots, Board (chalkboard with chalk-coloured AI writing). Choose it for a new notebook, or per page
+  from the **⋯** menu.
+- **Pens:** pen, pencil, marker, highlighter, eraser, lasso. After the Pencil is used once, fingers only scroll
+  and zoom.
+- **Lasso:** move, resize, recolour, delete, **Explain this**, or **Ask about it** (attaches the ink to the
+  question bar).
+- **Settings:** handwriting style, writing speed, AI ink colour, read aloud.
+- **Export:** page as PNG, notebook as PDF (via the print sheet).
+
+## Develop locally
+
+```bash
+node server/server.mjs     # http://localhost:8790 (no dependencies)
+```
+
+Offline caching is off for unreleased dev builds, so edits show up on reload.
+
+## Files
+
+```
+web/index.html, css/app.css   UI
+web/js/editor.js              ink canvas: pressure, palm rejection, pan/zoom, eraser, lasso, undo
+web/js/ink.js                 stroke model and rendering, paper templates
+web/js/ai.js                  animated writer: lays out answer parts and draws them with a pen
+web/js/providers.js           model adapters (OpenAI-compatible, Anthropic), prompt, streaming parser
+web/js/profile.js             learner profile, level guidance, memories
+web/js/handwriting.js         text to single-line pen strokes
+web/js/diagram.js             flowchart, mind map, timeline and table layouts, hand-drawn style
+web/js/store.js               notebooks and pages in IndexedDB
+web/sw.js                     offline cache and updates
+web/fonts/*.json              EMS single-line fonts (SIL Open Font License), converted by tools/convert-fonts.mjs
+server/server.mjs             local test server
+.github/workflows/release.yml release → GitHub Pages
+```
+
+## Not built yet
+
+Handwriting search, PDF import, cloud sync of notebooks and memories, answers in your own handwriting, and the
+native Flutter + PencilKit app for lowest pen latency.

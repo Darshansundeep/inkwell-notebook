@@ -1,0 +1,48 @@
+# Publishing a GitHub Release deploys that version of the app to GitHub Pages
+# and attaches a zip of the web app to the release.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stamp version
+        run: |
+          VERSION="${{ github.event.release.tag_name || format('dev-{0}', github.run_number) }}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          sed -i "s/__VERSION__/$VERSION/g" web/sw.js web/js/version.js
+          grep -q "$VERSION" web/sw.js
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Attach zip to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd web && zip -qr "../inkwell-web-${VERSION}.zip" .)
+          gh release upload "${{ github.event.release.tag_name }}" "inkwell-web-${VERSION}.zip" --clobber
