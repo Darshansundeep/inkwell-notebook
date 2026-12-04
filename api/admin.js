@@ -1,6 +1,6 @@
 // /api/admin?action=... — everything the admin panel does. Admin accounts only.
 import crypto from 'node:crypto';
-import { handle, json, currentUser, db, rpc, readJSON, encrypt, decrypt, authApi, getSettings, startOfTodayUTC, HttpError, q } from './_lib.js';
+import { handle, json, currentUser, db, rpc, readJSON, encrypt, decrypt, authApi, getSettings, startOfTodayUTC, HttpError, q, toLogin } from './_lib.js';
 
 const DAY = 864e5;
 const PROVIDER_FIELDS = ['name', 'type', 'base_url', 'model', 'vision', 'active', 'priority', 'price_in', 'price_out', 'extra'];
@@ -66,6 +66,21 @@ export const POST = handle(async request => {
     if ('daily_quota' in b) patch.daily_quota = b.daily_quota === '' || b.daily_quota == null ? null : Math.max(0, Math.round(+b.daily_quota));
     await db(`profiles?id=eq.${q(b.id)}`, { method: 'PATCH', body: patch });
     return json({ ok: true });
+  }
+  if (action === 'user_create') {
+    const email = toLogin(b.login);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'Enter an email address, or a username of letters and numbers.');
+    const password = String(b.password || '');
+    if (password.length < 8) throw new HttpError(400, 'Use a password of at least 8 characters.');
+    let user;
+    try { user = await authApi('admin/users', { admin: true, body: { email, password, email_confirm: true } }); }
+    catch (e) { throw new HttpError(400, /already|registered|exists/i.test(e.message) ? 'That username or email is already taken.' : e.message); }
+    await db('profiles', { method: 'POST', body: {
+      id: user.id, email, role: b.role === 'admin' ? 'admin' : 'user',
+      daily_quota: b.daily_quota === '' || b.daily_quota == null ? null : Math.max(0, Math.round(+b.daily_quota)),
+      invite_code: 'created by admin',
+    } });
+    return json({ ok: true, id: user.id, login: email });
   }
   if (action === 'set_password') {
     if (!b.id || String(b.password || '').length < 8) throw new HttpError(400, 'Use a password of at least 8 characters.');

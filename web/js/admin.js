@@ -1,5 +1,5 @@
 // Inkwell admin panel: models and keys, users and quotas, invites, settings, usage and cost.
-import { $, $$, h, toast, fmtDate } from './util.js';
+import { $, $$, h, toast, fmtDate, showLogin as loginName } from './util.js';
 import { account } from './account.js';
 
 const money = v => `$${(+v || 0).toFixed(+v && +v < 1 ? 4 : 2)}`;
@@ -169,6 +169,7 @@ async function users() {
   const list = await api('users');
   $('#a-body').replaceChildren(
     h('h2', {}, 'Users'), h('p', { class: 'lead' }, `${list.length} account${list.length === 1 ? '' : 's'}. Leave the daily limit empty to use the default from Settings.`),
+    h('div', { class: 'a-row' }, h('button', { class: 'btn primary', onclick: () => addUser() }, 'Add user')),
     h('table', { class: 'a-table' },
       h('tr', {}, ...['Email', 'Role', 'Status', 'Daily limit', 'Today', '30 days', 'Cost (30 d)', 'Joined', ''].map(t => h('th', {}, t))),
       ...list.map(u => {
@@ -177,7 +178,7 @@ async function users() {
         const role = h('select', {}, h('option', { value: 'user', selected: u.role === 'user' }, 'Learner'), h('option', { value: 'admin', selected: u.role === 'admin' }, 'Admin'));
         role.onchange = run(async () => { await api('user_update', { id: u.id, role: role.value }); toast('Role saved.'); });
         return h('tr', {},
-          h('td', {}, u.email, u.invite_code ? h('div', { class: 'hint' }, `invite ${u.invite_code}`) : null),
+          h('td', {}, loginName(u.email), u.invite_code ? h('div', { class: 'hint' }, u.invite_code === 'created by admin' ? 'created by admin' : `invite ${u.invite_code}`) : null),
           h('td', {}, role),
           h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => { await api('user_update', { id: u.id, status: u.status === 'blocked' ? 'active' : 'blocked' }); render(); }) },
             u.status === 'blocked' ? 'Paused · resume' : 'Active · pause')),
@@ -185,10 +186,48 @@ async function users() {
           h('td', { class: 'num' }, n(u.answers_today)), h('td', { class: 'num' }, n(u.answers_30)), h('td', { class: 'num' }, money(u.cost_30)),
           h('td', {}, fmtDate(new Date(u.created_at).getTime())),
           h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => {
-            const pw = prompt(`New password for ${u.email} (at least 8 characters)`);
+            const pw = prompt(`New password for ${loginName(u.email)} (at least 8 characters)`);
             if (!pw) return; await api('set_password', { id: u.id, password: pw }); toast('Password changed. Share it with the user privately.', 6000);
           }) }, 'Reset password')));
       })));
+}
+
+// Create an account directly and hand over the login details.
+function makePassword() {
+  const words = ['sun', 'kite', 'moon', 'leaf', 'star', 'wave', 'bird', 'rain', 'tree', 'cloud', 'river', 'tiger', 'panda', 'mango', 'rocket'];
+  const pick = () => words[crypto.getRandomValues(new Uint32Array(1))[0] % words.length];
+  return `${pick()}-${pick()}-${crypto.getRandomValues(new Uint32Array(1))[0] % 90 + 10}`;
+}
+function addUser() {
+  const dlg = $('#a-dlg');
+  const login = h('input', { required: true, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', placeholder: 'e.g. riya.s  or  parent@email.com' });
+  const pass = h('input', { required: true, value: makePassword(), autocapitalize: 'off', spellcheck: 'false' });
+  const role = h('select', {}, h('option', { value: 'user' }, 'Learner'), h('option', { value: 'admin' }, 'Admin'));
+  const quota = h('input', { type: 'number', min: 0, placeholder: 'default' });
+  const form = h('form', { method: 'dialog' },
+    h('h3', {}, 'Add user'),
+    h('label', { class: 'field' }, 'Username or email', login),
+    h('p', { class: 'hint' }, 'A child without email can use a simple username (letters, numbers, dots). They sign in with exactly that.'),
+    h('label', { class: 'field' }, 'Password (at least 8 characters)', h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'nowrap' } }, pass, h('button', { type: 'button', class: 'btn sm', onclick: () => { pass.value = makePassword(); } }, 'New'))),
+    h('div', { class: 'grid2' }, h('label', { class: 'field' }, 'Role', role), h('label', { class: 'field' }, 'Daily answer limit', quota)),
+    h('div', { class: 'ask-foot' }, h('div', { class: 'spacer' }), h('button', { type: 'button', class: 'btn ghost', onclick: () => dlg.close() }, 'Cancel'), h('button', { type: 'submit', class: 'btn primary' }, 'Create user')));
+  form.onsubmit = run(async e => {
+    e.preventDefault();
+    const r = await api('user_create', { login: login.value, password: pass.value, role: role.value, daily_quota: quota.value });
+    const name = loginName(r.login);
+    const message = `Welcome to Inkwell!\nOpen ${location.origin} on your iPad or tablet\nSign in with:\nUsername: ${name}\nPassword: ${pass.value}\n(Tip: in Safari tap Share → Add to Home Screen)`;
+    const done = h('div', {},
+      h('h3', {}, 'User created'),
+      h('p', {}, 'Share these login details privately with the learner or their parent:'),
+      h('pre', { class: 'code', style: { whiteSpace: 'pre-wrap', padding: '12px', userSelect: 'text', WebkitUserSelect: 'text' } }, message),
+      h('div', { class: 'ask-foot' }, h('div', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'btn', onclick: () => { dlg.close(); render(); } }, 'Done'),
+        h('button', { type: 'button', class: 'btn primary', onclick: async () => { try { await navigator.clipboard.writeText(message); toast('Login details copied.'); } catch { toast('Select the text and copy it.'); } } }, 'Copy login details')));
+    dlg.replaceChildren(done);
+  });
+  dlg.replaceChildren(form);
+  dlg.showModal();
+  setTimeout(() => login.focus(), 50);
 }
 
 // ---------------------------------------------------------------- invites

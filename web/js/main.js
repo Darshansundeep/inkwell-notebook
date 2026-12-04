@@ -1,4 +1,4 @@
-import { $, $$, h, uid, toast, settings, debounce, fmtDate } from './util.js';
+import { $, $$, h, uid, toast, settings, debounce, fmtDate, showLogin } from './util.js';
 import { providerStore, testProvider, testConnection, PRESETS } from './providers.js';
 import { account } from './account.js';
 import { APP_VERSION } from './version.js';
@@ -582,7 +582,7 @@ function openSettings() {
   $('#models-section').classList.toggle('hidden', account.hosted);
   $('#acct-section').classList.toggle('hidden', !account.hosted);
   if (account.hosted) {
-    $('#acct-email').textContent = account.session?.email || 'Signed in';
+    $('#acct-email').textContent = showLogin(account.session?.email) || 'Signed in';
     $('#acct-usage').textContent = 'Checking today\'s answers…';
     account.me().then(m => { if (m) { $('#acct-usage').textContent = `${m.used} of ${m.quota} answers used today${m.role === 'admin' ? ' · admin' : ''}`; showAdminLinks(m.role === 'admin'); } });
   } else renderProviders();

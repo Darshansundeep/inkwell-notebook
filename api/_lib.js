@@ -91,6 +91,15 @@ export async function currentUser(request, { admin = false } = {}) {
   return { user, profile };
 }
 
+// Children often have no email: a plain username like "riya.s" is stored as a placeholder address.
+export const USERNAME_DOMAIN = 'users.inkwell-notebook.app';
+export function toLogin(id) {
+  const v = String(id || '').trim().toLowerCase();
+  if (v.includes('@')) return v;
+  const name = v.replace(/[^a-z0-9._-]/g, '');
+  return name ? `${name}@${USERNAME_DOMAIN}` : '';
+}
+
 export const adminEmails = () => env('ADMIN_EMAILS').toLowerCase().split(/[,\s]+/).filter(Boolean);
 
 // ---------------------------------------------------------------- settings & quotas

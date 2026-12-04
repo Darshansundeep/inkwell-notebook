@@ -47,6 +47,9 @@ export const settings = {
   set(k, v) { this.all()[k] = v; localStorage.setItem(SKEY, JSON.stringify(this._v)); },
 };
 
+// Accounts made with a plain username are stored with a placeholder address; show just the username.
+export const showLogin = e => String(e || '').replace(/@users\.inkwell-notebook\.app$/i, '');
+
 export function fmtDate(t) {
   const d = new Date(t), now = new Date();
   if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });

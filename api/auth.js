@@ -1,7 +1,7 @@
 // /api/auth?action=config|signup|login|refresh|me
 // Sign-up is invite-only during the beta (unless the admin opens it). Emails in ADMIN_EMAILS can
 // always sign up and become admins.
-import { handle, json, authApi, db, rpc, readJSON, currentUser, getSettings, quotaFor, usedToday, adminEmails, checkConfig, HttpError, q } from './_lib.js';
+import { handle, json, authApi, db, rpc, readJSON, currentUser, getSettings, quotaFor, usedToday, adminEmails, checkConfig, HttpError, q, toLogin } from './_lib.js';
 
 const session = s => ({ access_token: s.access_token, refresh_token: s.refresh_token, expires_at: s.expires_at || Math.floor(Date.now() / 1000) + (s.expires_in || 3600), email: s.user?.email });
 
@@ -26,8 +26,8 @@ export const POST = handle(async request => {
   const body = await readJSON(request);
 
   if (action === 'login') {
-    const email = String(body.email || '').trim().toLowerCase(), password = String(body.password || '');
-    if (!email || !password) throw new HttpError(400, 'Enter your email and password.');
+    const email = toLogin(body.email), password = String(body.password || '');
+    if (!email || !password) throw new HttpError(400, 'Enter your email (or username) and password.');
     let s;
     try { s = await authApi('token?grant_type=password', { body: { email, password } }); }
     catch { throw new HttpError(401, 'Wrong email or password.'); }

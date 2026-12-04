@@ -26,7 +26,7 @@
     <p class="auth-sub">The notebook that teaches</p>
     <div class="seg" id="auth-seg"><button type="button" data-mode="login" class="active">Sign in</button><button type="button" data-mode="signup">Create account</button></div>
     <form id="auth-form" autocomplete="on">
-      <label class="field">Email <input id="au-email" type="email" autocomplete="email" required></label>
+      <label class="field">Email or username <input id="au-email" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
       <label class="field">Password <input id="au-pass" type="password" autocomplete="current-password" required minlength="8"></label>
       <label class="field hidden" id="au-code-wrap">Invite code <input id="au-code" autocapitalize="characters" autocomplete="off" placeholder="from your invitation"></label>
       <button class="btn primary auth-go" type="submit" id="au-go">Sign in</button>

@@ -53,6 +53,10 @@ The admin panel is at **`/admin`**.
 - `supabase/migrations/` – the database (row-level security on; only the API can read it)
 - `web/admin.html` – the admin panel
 
+Accounts: admins can create accounts directly in **Admin → Users → Add user** (an email, or a simple username for a
+child without email, plus a generated password) and copy ready-to-share login details. Beta users can also sign up
+themselves with an invite code from **Admin → Invites**.
+
 Setup: create a Supabase project and apply the migration (`npx supabase db push`), import this repo in Vercel,
 and set the variables from `.env.example`. Sign up with an email from `ADMIN_EMAILS` to become the admin, then add a
 model in **Admin → Models** and create invites in **Admin → Invites**.
