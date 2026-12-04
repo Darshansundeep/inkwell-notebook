@@ -2,7 +2,16 @@
 import { $, $$, h, toast, fmtDate, showLogin as loginName } from './util.js';
 import { account } from './account.js';
 
-const money = v => `$${(+v || 0).toFixed(+v && +v < 1 ? 4 : 2)}`;
+let cur = { currency: 'USD', fx: 1 };
+const money = v => {
+  const x = (+v || 0) * (cur.currency === 'INR' ? cur.fx : 1), sym = cur.currency === 'INR' ? '₹' : '$';
+  return `${sym}${x.toFixed(x && x < 1 ? (cur.currency === 'INR' ? 2 : 4) : 2)}`;
+};
+const loadCurrency = async () => {
+  const s = await api('settings');
+  cur = { currency: s.currency === 'INR' && +s.fx_rate > 0 ? 'INR' : 'USD', fx: +s.fx_rate || 1 };
+};
+const tokens = v => { v = +v || 0; return v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : v.toLocaleString(); };
 const n = v => (+v || 0).toLocaleString();
 
 async function api(action, body) {
@@ -160,36 +169,73 @@ function editModel(p) {
     dlg.close(); toast('Saved.'); render();
   });
   dlg.replaceChildren(form);
+  dlg.classList.remove('wide');
   dlg.showModal();
 }
 
 // ---------------------------------------------------------------- users
 
+let usersPeriod = 30;
 async function users() {
-  const list = await api('users');
+  const list = await api(`users&period=${usersPeriod}`);
+  const periodSel = h('select', {}, ...[[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days'], [0, 'All time']].map(([v, l]) => h('option', { value: v, selected: v === usersPeriod }, l)));
+  periodSel.onchange = () => { usersPeriod = +periodSel.value; render(); };
+  const tot = list.reduce((t, u) => ({ answers: t.answers + u.answers, input: t.input + u.input_tokens, output: t.output + u.output_tokens, cost: t.cost + u.cost }), { answers: 0, input: 0, output: 0, cost: 0 });
   $('#a-body').replaceChildren(
-    h('h2', {}, 'Users'), h('p', { class: 'lead' }, `${list.length} account${list.length === 1 ? '' : 's'}. Leave the daily limit empty to use the default from Settings.`),
-    h('div', { class: 'a-row' }, h('button', { class: 'btn primary', onclick: () => addUser() }, 'Add user')),
+    h('h2', {}, 'Users'),
+    h('p', { class: 'lead' }, `${list.length} account${list.length === 1 ? '' : 's'}. Token use and cost per person, priced with each model's rates from Models. Leave the daily limit empty to use the default from Settings.`),
+    h('div', { class: 'a-row' }, h('button', { class: 'btn primary', onclick: () => addUser() }, 'Add user'), h('div', { class: 'spacer' }), h('label', { class: 'field-inline' }, 'Usage for', periodSel)),
     h('table', { class: 'a-table' },
-      h('tr', {}, ...['Email', 'Role', 'Status', 'Daily limit', 'Today', '30 days', 'Cost (30 d)', 'Joined', ''].map(t => h('th', {}, t))),
+      h('tr', {}, ...['User', 'Role', 'Status', 'Daily limit', 'Today', 'Answers', 'Input tokens', 'Output tokens', 'Cost', 'Per answer', ''].map(t => h('th', {}, t))),
       ...list.map(u => {
         const quota = h('input', { type: 'number', min: 0, value: u.daily_quota ?? '', placeholder: 'default' });
         quota.onchange = run(async () => { await api('user_update', { id: u.id, daily_quota: quota.value }); toast('Daily limit saved.'); });
         const role = h('select', {}, h('option', { value: 'user', selected: u.role === 'user' }, 'Learner'), h('option', { value: 'admin', selected: u.role === 'admin' }, 'Admin'));
         role.onchange = run(async () => { await api('user_update', { id: u.id, role: role.value }); toast('Role saved.'); });
         return h('tr', {},
-          h('td', {}, loginName(u.email), u.invite_code ? h('div', { class: 'hint' }, u.invite_code === 'created by admin' ? 'created by admin' : `invite ${u.invite_code}`) : null),
+          h('td', {}, h('b', {}, loginName(u.email)), h('div', { class: 'hint' }, u.invite_code === 'created by admin' ? `created by admin · ${fmtDate(new Date(u.created_at).getTime())}` : u.invite_code ? `invite ${u.invite_code}` : `joined ${fmtDate(new Date(u.created_at).getTime())}`)),
           h('td', {}, role),
           h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => { await api('user_update', { id: u.id, status: u.status === 'blocked' ? 'active' : 'blocked' }); render(); }) },
             u.status === 'blocked' ? 'Paused · resume' : 'Active · pause')),
           h('td', {}, quota),
-          h('td', { class: 'num' }, n(u.answers_today)), h('td', { class: 'num' }, n(u.answers_30)), h('td', { class: 'num' }, money(u.cost_30)),
-          h('td', {}, fmtDate(new Date(u.created_at).getTime())),
-          h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => {
-            const pw = prompt(`New password for ${loginName(u.email)} (at least 8 characters)`);
-            if (!pw) return; await api('set_password', { id: u.id, password: pw }); toast('Password changed. Share it with the user privately.', 6000);
-          }) }, 'Reset password')));
-      })));
+          h('td', { class: 'num' }, n(u.answers_today)),
+          h('td', { class: 'num' }, n(u.answers)),
+          h('td', { class: 'num' }, tokens(u.input_tokens)),
+          h('td', { class: 'num' }, tokens(u.output_tokens)),
+          h('td', { class: 'num' }, h('b', {}, money(u.cost))),
+          h('td', { class: 'num' }, u.answers ? money(u.cost / u.answers) : '–'),
+          h('td', {}, h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'nowrap' } },
+            h('button', { class: 'btn sm', onclick: run(() => userUsage(u)) }, 'Usage'),
+            h('button', { class: 'btn sm', onclick: run(async () => {
+              const pw = prompt(`New password for ${loginName(u.email)} (at least 8 characters)`);
+              if (!pw) return; await api('set_password', { id: u.id, password: pw }); toast('Password changed. Share it with the user privately.', 6000);
+            }) }, 'Password'))));
+      }),
+      h('tr', { class: 'total' }, h('td', {}, h('b', {}, 'Total')), h('td', {}), h('td', {}), h('td', {}), h('td', {}),
+        h('td', { class: 'num' }, h('b', {}, n(tot.answers))), h('td', { class: 'num' }, h('b', {}, tokens(tot.input))), h('td', { class: 'num' }, h('b', {}, tokens(tot.output))),
+        h('td', { class: 'num' }, h('b', {}, money(tot.cost))), h('td', { class: 'num' }, tot.answers ? money(tot.cost / tot.answers) : '–'), h('td', {}))));
+}
+
+// One user's token use and cost, day by day and per model (last 30 days).
+async function userUsage(u) {
+  const d = await api(`user_usage&id=${encodeURIComponent(u.id)}`);
+  const sum = d.days.reduce((t, x) => ({ answers: t.answers + x.answers, input: t.input + x.input, output: t.output + x.output, cost: t.cost + x.cost }), { answers: 0, input: 0, output: 0, cost: 0 });
+  const row = x => [n(x.answers), tokens(x.input), tokens(x.output), tokens(x.input + x.output), money(x.cost)].map(v => h('td', { class: 'num' }, v));
+  const dlg = $('#a-dlg');
+  dlg.replaceChildren(h('div', {},
+    h('h3', {}, `${loginName(u.email)} · last 30 days`),
+    h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(4, 1fr)' } },
+      tile('Answers', n(sum.answers)), tile('Tokens', tokens(sum.input + sum.output), `${tokens(sum.input)} in · ${tokens(sum.output)} out`),
+      tile('Cost', money(sum.cost)), tile('Per answer', sum.answers ? money(sum.cost / sum.answers) : '–')),
+    h('h4', {}, 'By model'),
+    d.models.length ? h('table', { class: 'a-table' }, h('tr', {}, ...['Model', 'Answers', 'Input', 'Output', 'Total tokens', 'Cost'].map(t => h('th', {}, t))),
+      ...d.models.map(m => h('tr', {}, h('td', {}, h('code', { class: 'code' }, m.model)), ...row(m)))) : h('p', { class: 'hint' }, 'No answers in the last 30 days.'),
+    h('h4', {}, 'By day (UTC)'),
+    d.days.length ? h('table', { class: 'a-table' }, h('tr', {}, ...['Day', 'Answers', 'Input', 'Output', 'Total tokens', 'Cost'].map(t => h('th', {}, t))),
+      ...d.days.map(x => h('tr', {}, h('td', {}, x.day), ...row(x)))) : null,
+    h('div', { class: 'ask-foot' }, h('div', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: () => dlg.close() }, 'Close'))));
+  dlg.classList.add('wide');
+  dlg.showModal();
 }
 
 // Create an account directly and hand over the login details.
@@ -226,6 +272,7 @@ function addUser() {
     dlg.replaceChildren(done);
   });
   dlg.replaceChildren(form);
+  dlg.classList.remove('wide');
   dlg.showModal();
   setTimeout(() => login.focus(), 50);
 }
@@ -263,13 +310,21 @@ async function settingsTab() {
   const s = await api('settings');
   const quota = h('input', { type: 'number', min: 0, value: s.default_daily_quota ?? 15 });
   const open = h('input', { type: 'checkbox', checked: !!s.signup_open });
+  const currency = h('select', {}, h('option', { value: 'USD', selected: s.currency !== 'INR' }, 'US dollars ($)'), h('option', { value: 'INR', selected: s.currency === 'INR' }, 'Indian rupees (₹)'));
+  const fx = h('input', { type: 'number', min: 0, step: '0.01', value: s.fx_rate || '', placeholder: 'rupees per 1 US dollar' });
   $('#a-body').replaceChildren(
     h('h2', {}, 'Settings'),
     h('div', { class: 'card' },
       h('label', { class: 'field' }, 'Default daily answers per learner', quota),
       h('p', { class: 'hint' }, 'Each Start, Submit or hint counts as one answer. Days reset at midnight UTC.'),
       h('label', { class: 'check' }, open, 'Open sign-up (anyone can create an account without an invite)'),
-      h('button', { class: 'btn primary', onclick: run(async () => { await api('settings_save', { default_daily_quota: +quota.value, signup_open: open.checked }); toast('Settings saved.'); }) }, 'Save')));
+      h('div', { class: 'grid2' }, h('label', { class: 'field' }, 'Show costs in', currency), h('label', { class: 'field' }, 'Exchange rate (₹ per $1)', fx)),
+      h('p', { class: 'hint' }, 'Model prices are in US dollars (as providers charge). For rupees, enter today\'s exchange rate.'),
+      h('button', { class: 'btn primary', onclick: run(async () => {
+        if (currency.value === 'INR' && !(+fx.value > 0)) return toast('Enter the exchange rate to show rupees.');
+        await api('settings_save', { default_daily_quota: +quota.value, signup_open: open.checked, currency: currency.value, fx_rate: +fx.value || 0 });
+        await loadCurrency(); toast('Settings saved.');
+      }) }, 'Save')));
 }
 
 // ---------------------------------------------------------------- start
@@ -277,6 +332,7 @@ async function settingsTab() {
 async function start() {
   $('#a-login').classList.add('hidden');
   $('#a-main').classList.remove('hidden');
+  await loadCurrency().catch(() => {});
   render();
 }
 (async () => {

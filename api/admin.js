@@ -37,14 +37,32 @@ export const GET = handle(async request => {
     });
   }
   if (action === 'users') {
-    const since30 = new Date(Date.now() - 30 * DAY).toISOString();
-    const [users, usage30, today] = await Promise.all([
+    // period: 1 = today, 7 / 30 = last N days, 0 = all time
+    const period = +(new URL(request.url).searchParams.get('period') ?? 30);
+    const since = period === 1 ? startOfTodayUTC() : period ? new Date(Date.now() - period * DAY).toISOString() : '1970-01-01T00:00:00Z';
+    const [users, usage, today] = await Promise.all([
       db('profiles?select=*&order=created_at.desc'),
-      rpc('usage_by_user', { p_since: since30 }),
+      rpc('usage_by_user', { p_since: since }),
       rpc('usage_by_user', { p_since: startOfTodayUTC() }),
     ]);
-    const u30 = new Map(usage30.map(r => [r.user_id, r])), ut = new Map(today.map(r => [r.user_id, r]));
-    return json(users.map(u => ({ ...u, answers_today: +(ut.get(u.id)?.answers || 0), answers_30: +(u30.get(u.id)?.answers || 0), cost_30: +(u30.get(u.id)?.cost_usd || 0) })));
+    const up = new Map(usage.map(r => [r.user_id, r])), ut = new Map(today.map(r => [r.user_id, r]));
+    return json(users.map(u => {
+      const r = up.get(u.id) || {};
+      return { ...u, answers_today: +(ut.get(u.id)?.answers || 0), answers: +(r.answers || 0), input_tokens: +(r.input_tokens || 0), output_tokens: +(r.output_tokens || 0), cost: +(r.cost_usd || 0) };
+    }));
+  }
+  if (action === 'user_usage') {
+    // One learner: day by day and per model, last 30 days.
+    const id = new URL(request.url).searchParams.get('id');
+    const since = new Date(Date.now() - 30 * DAY).toISOString();
+    const rows = await db(`usage?user_id=eq.${q(id)}&at=gte.${q(since)}&ok=eq.true&select=at,model,input_tokens,output_tokens,cost_usd&order=at.desc&limit=20000`);
+    const days = {}, models = {};
+    for (const r of rows) {
+      const d = (days[r.at.slice(0, 10)] ||= { day: r.at.slice(0, 10), answers: 0, input: 0, output: 0, cost: 0 });
+      const m = (models[r.model] ||= { model: r.model, answers: 0, input: 0, output: 0, cost: 0 });
+      for (const x of [d, m]) { x.answers++; x.input += r.input_tokens; x.output += r.output_tokens; x.cost += +r.cost_usd; }
+    }
+    return json({ days: Object.values(days), models: Object.values(models) });
   }
   if (action === 'invites') return json(await db('invites?select=*&order=created_at.desc'));
   if (action === 'providers') return json((await db('providers?select=*&order=priority.asc,created_at.asc')).map(publicProvider));
@@ -127,8 +145,9 @@ export const POST = handle(async request => {
   }
   if (action === 'settings_save') {
     for (const [key, value] of Object.entries(b)) {
-      if (!['default_daily_quota', 'signup_open'].includes(key)) continue;
-      await db('settings', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, value: key === 'signup_open' ? !!value : Math.max(0, Math.round(+value || 0)) } });
+      if (!['default_daily_quota', 'signup_open', 'currency', 'fx_rate'].includes(key)) continue;
+      const v = key === 'signup_open' ? !!value : key === 'currency' ? (value === 'INR' ? 'INR' : 'USD') : key === 'fx_rate' ? Math.max(0, +value || 0) : Math.max(0, Math.round(+value || 0));
+      await db('settings', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, value: v } });
     }
     return json({ ok: true });
   }

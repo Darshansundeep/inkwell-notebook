@@ -23,3 +23,8 @@ table.a-table { width: 100%; border-collapse: collapse; background: var(--surfac
 .btn.sm { padding: 6px 11px; font-size: 13px; border-radius: 9px; }
 code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 3px 8px; border-radius: 6px; font-size: 13px; }
 .a-empty { text-align: center; color: var(--muted); padding: 30px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); }
+.a-table tr.total td { background: var(--soft); }
+#a-dlg.wide { width: min(860px, 96vw); }
+#a-dlg .dash-tiles { margin-top: 0; }
+#a-dlg h4 { margin: 18px 0 8px; }
+.a-table .btn.sm { white-space: nowrap; }
