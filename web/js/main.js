@@ -5,6 +5,7 @@ import { profile, memories, LEVELS, STYLES, levelForAge } from './profile.js';
 import { store } from './store.js';
 import { Editor } from './editor.js';
 import { MagicWriter } from './ai.js';
+import { loadHand } from './handwriting.js';
 import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds } from './ink.js';
 
 const TEMPLATES = [
@@ -496,7 +497,7 @@ window.addEventListener('afterprint', () => $('#print-root').replaceChildren());
 
 function openSettings() {
   const dlg = $('#settings-dlg');
-  $('#set-font').value = settings.get('font');
+  renderFonts();
   $('#set-speed').value = settings.get('speed');
   $('#set-writeq').checked = settings.get('writeQuestion');
   $('#set-narrate').checked = settings.get('narrate');
@@ -511,7 +512,31 @@ function openSettings() {
 $('#lib-settings').onclick = openSettings;
 $('#settings-btn').onclick = openSettings;
 $('#settings-done').onclick = () => $('#settings-dlg').close();
-$('#set-font').onchange = e => settings.set('font', e.target.value);
+const FONTS = [
+  ['felix', 'Felix', 'Natural handwriting'], ['school', 'School print', 'Clear letters for young learners'],
+  ['elfin', 'Elfin', 'Casual print'], ['rounded', 'Rounded print', 'Friendly and round'],
+  ['slanted', 'Neat slanted', 'Tidy italic print'], ['allure', 'Allure', 'Joined-up cursive'],
+  ['cursive', 'Classic cursive', 'Traditional script'], ['engineer', "Engineer's print", 'Technical capitals style'],
+];
+async function renderFonts() {
+  const cur = settings.get('font');
+  const tiles = await Promise.all(FONTS.map(async ([id, name, desc]) => {
+    const c = h('canvas', { width: 380, height: 92 });
+    loadHand(id).then(hand => {
+      const ctx = c.getContext('2d');
+      ctx.strokeStyle = settings.get('aiColor'); ctx.lineWidth = 2.4; ctx.lineCap = ctx.lineJoin = 'round';
+      const text = 'Hello! ' + name.replace("'", '');
+      const sc = Math.min(hand.scale(17), 360 / hand.measure(hand.normalize(text), 1));
+      for (const st of hand.line(hand.normalize(text), 8, 58, sc, { jitter: 0.4 })) {
+        ctx.beginPath(); ctx.moveTo(st[0], st[1]);
+        for (let i = 2; i < st.length; i += 2) ctx.lineTo(st[i], st[i + 1]);
+        ctx.stroke();
+      }
+    });
+    return h('button', { type: 'button', class: 'font-tile' + (id === cur ? ' active' : ''), onclick: () => { settings.set('font', id); renderFonts(); } }, c, h('small', {}, desc));
+  }));
+  $('#set-fonts').replaceChildren(...tiles);
+}
 $('#set-speed').onchange = e => settings.set('speed', e.target.value);
 $('#set-writeq').onchange = e => settings.set('writeQuestion', e.target.checked);
 $('#set-narrate').onchange = e => settings.set('narrate', e.target.checked);
@@ -741,6 +766,7 @@ $('#feedback').addEventListener('click', e => {
 // ---------------------------------------------------------------- start
 
 (async function start() {
+  if (!localStorage.getItem('inkwell.mig.speed')) { if (settings.get('speed') === 'normal') settings.set('speed', 'auto'); localStorage.setItem('inkwell.mig.speed', '1'); }
   setTool('pen');
   updatePaperBtn();
   if (!profile.get()) setTimeout(() => openProfile(true), 400);

@@ -1,4 +1,11 @@
-The handwriting fonts in this folder (felix.json, elfin.json, allure.json) are converted from the
-EMS single-line SVG fonts "EMS Felix", "EMS Elfin" and "EMS Allure" by Sheldon B. Michaels and
-Windell H. Oskay (Evil Mad Scientist Laboratories), distributed in the hersheytext package.
-They are licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
+Handwriting fonts in this folder are converted to stroke data by tools/convert-fonts.mjs from the
+single-line SVG fonts distributed in the hersheytext package.
+
+felix, elfin, allure, school, slanted, rounded, engineer:
+  EMS Felix, EMS Elfin, EMS Allure, EMS Readability, EMS Readability Italic, EMS Nixish and EMS Tech
+  by Sheldon B. Michaels and Windell H. Oskay (Evil Mad Scientist Laboratories).
+  SIL Open Font License, Version 1.1: https://openfontlicense.org
+
+cursive:
+  Hershey Script 1, from the Hershey vector fonts by Dr. A. V. Hershey (U.S. National Bureau of
+  Standards, 1967), which are in the public domain.

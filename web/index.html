@@ -188,14 +188,18 @@
   <button class="btn" id="prov-add">Add model</button>
 
   <h4>Magic writing</h4>
-  <div class="grid2">
-    <label class="field">Handwriting
-      <select id="set-font"><option value="felix">Felix (handwritten)</option><option value="elfin">Elfin (casual print)</option><option value="allure">Allure (cursive)</option></select>
-    </label>
-    <label class="field">Writing speed
-      <select id="set-speed"><option value="slow">Slow</option><option value="normal">Normal</option><option value="fast">Fast</option><option value="instant">Instant (no animation)</option></select>
-    </label>
-  </div>
+  <div class="field">Handwriting style</div>
+  <div class="font-grid" id="set-fonts"></div>
+  <label class="field">Writing speed
+    <select id="set-speed">
+      <option value="auto">Auto: match the learner's age (slow for young children)</option>
+      <option value="veryslow">Very slow</option>
+      <option value="slow">Slow</option>
+      <option value="normal">Normal</option>
+      <option value="fast">Fast</option>
+      <option value="instant">Instant (no animation)</option>
+    </select>
+  </label>
   <div class="field">AI ink colour</div>
   <div class="colors" id="set-colors"></div>
   <label class="check"><input type="checkbox" id="set-writeq"> Write my question on the page first</label>

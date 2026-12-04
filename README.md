@@ -94,6 +94,14 @@ Use **Test** next to each model to check it.
 - **Pens:** pen, pencil, marker, highlighter, eraser, lasso. After the Pencil is used once, fingers only scroll
   and zoom.
 - **Lasso:** move, resize, recolour, delete, or **Explain this**.
+- **Answers:** visual first (heading, then a diagram, then a step-by-step written explanation of it), and always on
+  one page: the app plans the whole answer, shrinks it slightly if needed, or starts a fresh page (with the question
+  at the top) when there isn't room below the question.
+- **Writing speed:** "Auto" writes at a pace the learner can follow, based on the age in the profile (about 3–4
+  letters a second for young children), with natural pauses between words and sentences. Or choose very slow,
+  slow, normal, fast or instant. **Skip animation** finishes instantly.
+- **Handwriting styles:** Felix, School print, Elfin, Rounded print, Neat slanted, Allure, Classic cursive,
+  Engineer's print (Settings shows a preview of each).
 - **Settings:** handwriting style, writing speed, AI ink colour, read aloud.
 - **Export:** page as PNG, notebook as PDF (via the print sheet).
 

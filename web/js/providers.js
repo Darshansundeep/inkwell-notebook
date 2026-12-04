@@ -22,11 +22,10 @@ Part types:
 
 Rules:
 - Plain words only inside text: no markdown, no LaTeX, no emoji. Write math inline, e.g. a^2 + b^2 = c^2, x = (-b +- sqrt(b^2-4ac)) / 2a.
-- Aim for 50-180 words in total.
-- Teach like a great teacher at a whiteboard: build the idea step by step, intuition first, then the key facts, and end with a one-line takeaway.
-- For any "how", "why", "explain" or "teach me" question, include ONE clear diagram: a process or cycle (flowchart, direction "TB" or "LR"), a topic overview (mindmap), events in order (timeline), or a comparison (table). Skip it only for one-line factual answers.
+- Length: as much as fits the SPACE given below. Do not go over it.
+- VISUAL FIRST. Order every answer like a teacher at a board: (1) a heading, (2) ONE clear diagram that shows the idea at a glance, (3) text parts that explain the diagram thoroughly, step by step, referring to its boxes or branches by name, (4) a one-line takeaway.
+- Pick the diagram that fits: a process or cycle (flowchart, direction "TB" or "LR"), a topic overview (mindmap), events in order (timeline), or a comparison (table). Only a single-fact answer may skip the diagram.
 - Diagram limits: labels max 4 words; flowchart max 8 nodes; mindmap max 5 branches with max 3 children; timeline max 6 events; table max 4 columns and 5 rows, cells max 4 words.
-- Usually put the diagram after the first text part, then explain it.
 - If an image is attached, it is ink the learner wrote on their notebook page: usually a handwritten question or request such as "explain photosynthesis", or a sketch or problem. Read it carefully. Start your answer with one line {"type":"question","text":"..."} containing what they wrote, transcribed as plain text, then answer it.`;
 
 // ---------------------------------------------------------------- storage

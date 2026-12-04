@@ -2,7 +2,11 @@
 // Usage: node tools/convert-fonts.mjs <svg_fonts_dir> <out_dir>
 import fs from 'fs';
 const [dir, out] = process.argv.slice(2);
-const fonts = { felix: 'EMSFelix', elfin: 'EMSElfin', allure: 'EMSAllure' };
+const fonts = {
+  felix: 'EMSFelix', elfin: 'EMSElfin', allure: 'EMSAllure',
+  school: 'EMSReadability', slanted: 'EMSReadabilityItalic', rounded: 'EMSNixish',
+  cursive: 'HersheyScript1', engineer: 'EMSTech',
+};
 const ent = s => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
   .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 for (const [key, file] of Object.entries(fonts)) {
