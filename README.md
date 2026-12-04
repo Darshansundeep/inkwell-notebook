@@ -112,11 +112,28 @@ Use **Test** next to each model to check it.
   harder, a wrong one makes it one step easier and closely related to the mistake. After every three answers it
   checks in: keep practising, or move on to the next topic (tap a button or write A/B). The main button reads
   **Submit** while a question is waiting for an answer.
+- **Teaching method:** each lesson shows a worked example ("I do"), the first question is half-solved ("we do"),
+  then the learner works alone ("you do"). Praise focuses on effort and good strategies.
+- **Hints:** "Need a hint?" next to Submit gives up to three hints, from a small nudge to the worked answer.
+- **Wrong step marked:** when the learner shows several lines of working, the first wrong line is circled in red on
+  their own ink, and the misconception is named, practised next, and listed as a weak spot.
+- **Proficiency pop-up & breaks:** at each check-in a card shows how much of the topic the learner knows (e.g.
+  "Division 66% · Good") and offers a break; it also appears after 20 minutes (children) or 40 minutes (adults)
+  without a break. A session timer in the toolbar restarts after a break, after 5+ minutes away, or when the topic
+  changes. "Take a break" opens a short break screen with a countdown.
+- **Daily review:** once a day, topics learned 1, 3, 7, 14 and 30 days ago are offered for a quick review.
+- **Summary card:** at a check-in, "Make a summary card" writes a one-page summary on a fresh page.
+- **Daily goal:** a ring in the toolbar shows questions answered today against the goal (Settings → Goals & breaks).
+- **Tracing:** ask to practise writing (e.g. "practise writing my name"): dashed letters with green start dots fill
+  the row; trace them and tap Submit for a score worked out on the device.
 - **Handwriting check:** write a few words and ask "how is my handwriting?" for a teacher-style mark out of 10
   with what's good and 1–2 tips.
+- **Parents:** Settings → Parents sets a PIN that locks Settings (models and API keys), and makes a weekly report
+  (PDF): time per day, topics and proficiency, accuracy, things to practise, handwriting, suggested next topics.
+  Child-safe mode (in the learner profile) keeps answers age-appropriate and avoids personal details.
 - **My learning** (library or ⋯ menu): time spent (today, week, total, last 14 days), topics learned by subject
   with a proficiency level (New, Learning, Good, Mastered) from the "Your turn" answers, answers right, stars, day
-  streak, handwriting scores and recent activity. Tap a topic to open the page where it was learned. Time counts
+  streak, handwriting scores, badges, a learning path with suggested next topics, and recent activity. Tap a topic to open the page where it was learned. Time counts
   while a notebook is open and in use.
 - **Settings:** handwriting style, writing speed, AI ink colour, read aloud.
 - **Export:** page as PNG, notebook as PDF (via the print sheet).

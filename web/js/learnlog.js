@@ -50,7 +50,8 @@ export async function summary() {
   const topicFor = e => {
     const key = norm(e.topic);
     if (!key) return null;
-    if (!topics.has(key)) topics.set(key, { name: e.topic, subject: e.subject || 'General', first: e.at, last: e.at, lessons: 0, attempts: 0, correct: 0, partly: 0, notebookId: e.notebookId, pageId: e.pageId });
+    if (!key || e.subject === 'Review' || key === 'review') return null; // review sessions aren't topics
+    if (!topics.has(key)) topics.set(key, { name: e.topic, subject: e.subject || 'General', first: e.at, last: e.at, lessons: 0, attempts: 0, correct: 0, partly: 0, mistakes: [], next: [], notebookId: e.notebookId, pageId: e.pageId });
     const t = topics.get(key);
     t.last = Math.max(t.last, e.at);
     if (e.subject && t.subject === 'General') t.subject = e.subject;
@@ -59,12 +60,16 @@ export async function summary() {
   let answers = 0, right = 0;
   const handwriting = [];
   for (const e of log) {
-    if (e.kind === 'lesson') { const t = topicFor(e); if (t) t.lessons++; }
+    if (e.kind === 'lesson') { const t = topicFor(e); if (t) { t.lessons++; if (e.next?.length) t.next = e.next; } }
     else if (e.kind === 'answer') {
       answers++;
       if (e.result === 'correct') right++;
       const t = topicFor(e);
-      if (t) { t.attempts++; if (e.result === 'correct') t.correct++; else if (e.result === 'partly') t.partly++; }
+      if (t) {
+        t.attempts++;
+        if (e.result === 'correct') t.correct++; else if (e.result === 'partly') t.partly++;
+        if (e.mistake && !t.mistakes.includes(e.mistake)) t.mistakes.unshift(e.mistake);
+      }
     } else if (e.kind === 'handwriting') handwriting.push({ at: e.at, score: e.score, max: e.max || 10 });
   }
   for (const t of topics.values()) {

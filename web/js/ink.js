@@ -202,17 +202,36 @@ export function renderPage(page, width, { background = true } = {}) {
   return c;
 }
 
+// Groups strokes into lines of writing (top to bottom). Returns [[x0, y0, x1, y1], ...].
+export function inkLines(strokes) {
+  const items = strokes.map(st => st.b).sort((a, b) => (a[1] + a[3]) - (b[1] + b[3]));
+  const lines = [];
+  for (const b of items) {
+    const cy = (b[1] + b[3]) / 2;
+    const line = lines.find(l => cy > l[1] - 6 && cy < l[3] + 6);
+    if (line) { line[0] = Math.min(line[0], b[0]); line[1] = Math.min(line[1], b[1]); line[2] = Math.max(line[2], b[2]); line[3] = Math.max(line[3], b[3]); }
+    else lines.push([...b]);
+  }
+  return lines.sort((a, b) => a[1] - b[1]);
+}
+
 // PNG of some strokes on the page's background colour, for vision models.
-export function strokesImage(strokes, template, maxSide = 1100) {
+// With several lines of working, each line is numbered on the left so the model can refer to it.
+export function strokesImage(strokes, template, maxSide = 1100, lines = []) {
   const [x0, y0, x1, y1] = unionBounds(strokes);
-  const pad = 24, w = x1 - x0 + pad * 2, h = y1 - y0 + pad * 2;
+  const numbered = lines.length > 1;
+  const pad = 24, left = numbered ? 70 : pad, w = x1 - x0 + pad + left, h = y1 - y0 + pad * 2;
   const k = Math.min(2, maxSide / Math.max(w, h));
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
   const ctx = c.getContext('2d');
   ctx.fillStyle = template === 'board' ? BOARD : '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
-  ctx.setTransform(k, 0, 0, k, (pad - x0) * k, (pad - y0) * k);
+  ctx.setTransform(k, 0, 0, k, (left - x0) * k, (pad - y0) * k);
   drawStrokes(ctx, strokes);
+  if (numbered) {
+    ctx.fillStyle = '#c0392b'; ctx.font = 'bold 26px sans-serif'; ctx.textBaseline = 'middle';
+    lines.forEach((l, i) => ctx.fillText(String(i + 1), x0 - left + 14, (l[1] + l[3]) / 2));
+  }
   return c.toDataURL('image/png');
 }

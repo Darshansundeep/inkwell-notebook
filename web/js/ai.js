@@ -40,7 +40,7 @@ export class MagicWriter {
   }
   get busy() { return !!this.session; }
 
-  async ask({ question, image, anchorY, quiet }) {
+  async ask({ question, image, anchorY, quiet, parts: given, fresh, request, inkLines }) {
     if (this.session) return;
     const ed = this.editor;
     ed.clearSelection();
@@ -53,10 +53,12 @@ export class MagicWriter {
       hand, board, page, color: board ? '#f4f1e6' : settings.get('aiColor'),
       queue: [], cur: null, done: false, instant: settings.get('speed') === 'instant', pace: pace(), effect: settings.get('writeEffect') || 'fade',
       ctrl: new AbortController(), touched: new Set(), raw: '', question, typed: !!question && !quiet, last: 0, tip: null, pauseLeft: 0, k: phoneK,
+      inkLines: inkLines || [], request: request || '', inkPage: page,
     };
 
     // Where the answer starts: below the question (or below everything on the page).
-    const bottom = anchorY ?? ed.contentBottom();
+    const bottom = fresh ? 0 : (anchorY ?? ed.contentBottom());
+    const forceFresh = fresh && ed.contentBottom() > 0;
     const startY = bottom ? bottom + base.step * 0.9 : null;
 
     // Tell the model how much room it has, so the answer fits on one page.
@@ -73,11 +75,12 @@ export class MagicWriter {
     this.loop();
 
     const provider = this.app.currentProvider();
-    const parts = [];
-    try {
+    const parts = given ? [...given] : [];
+    if (given) s.raw = given.map(x => JSON.stringify(x)).join('\n');
+    else try {
       if (!provider) throw new Error('Add an AI model first: tap the gear icon, then "Add model".');
       const parser = new PartParser(part => parts.push(part));
-      for await (const d of streamText(provider, { question, image, history: this.app.conversation(), system: SYSTEM_PROMPT + learnerContext() + this.lessonContext() + space }, s.ctrl.signal)) parser.push(d);
+      for await (const d of streamText(provider, { question, image, history: this.app.conversation(), system: SYSTEM_PROMPT + learnerContext() + this.lessonContext() + this.requestContext(s) + space }, s.ctrl.signal)) parser.push(d);
       parser.end();
       s.raw = parser.raw;
       if (!parts.length) this.app.toast('The model returned an empty answer.');
@@ -92,8 +95,12 @@ export class MagicWriter {
       if (t === 'memory') memories.add(p.note || p.text, 'ai');
     }
     this.record(parts, page, s);
-    const plan = this.fit(s, parts, { startY, base, phoneK, pageEmpty: !bottom });
+    const plan = this.fit(s, parts, { startY, base, phoneK, pageEmpty: !bottom, forceFresh });
     if (plan) { s.queue = plan.queue; s.k = plan.k; }
+    if (plan?.traceGuides?.length) {
+      // Remember the dotted guides so the learner's tracing can be scored on Submit.
+      this.app.setLesson({ ...(this.app.lesson() || {}), trace: { guides: plan.traceGuides, text: plan.traceText }, awaiting: true, check: '' });
+    }
     if (s.queue.length) this.app.aiStatus(`Writing · ${provider?.model || ''}`);
     s.done = true;
     if (!s.queue.length && !s.cur) this.finish();
@@ -112,6 +119,8 @@ export class MagicWriter {
       lines.push(`- Your last "Your turn" question was: "${l.check}"`);
       lines.push('- The learner\'s new writing is most likely an answer to that question, their working on a problem from this lesson, or a follow-up question about it. Read it that way and continue from where the lesson is.');
     }
+    if (l.mistakes?.length) lines.push(`- Mistakes the learner made in this topic: ${l.mistakes.join('; ')}. Practise these.`);
+    if (l.hints) lines.push(`- The learner used ${l.hints} hint${l.hints === 1 ? '' : 's'} on this question; if they now get it right, praise them for working it out.`);
     // Adaptive difficulty: one step harder after a right answer, one step easier after a wrong one.
     const answered = l.answered || 0;
     lines.push(`- PRACTICE: ${answered} question${answered === 1 ? '' : 's'} answered in this topic so far. Current difficulty: level ${level} of 5 (${names[level - 1]}).`);
@@ -125,6 +134,21 @@ export class MagicWriter {
       }
     }
     return lines.join('\n');
+  }
+
+  requestContext(s) {
+    const l = this.app.lesson() || {};
+    const out = [];
+    if (s.request === 'hint') {
+      const n = Math.min(3, (l.hints || 0) + 1);
+      out.push(`HINT REQUEST: the learner asked for hint number ${n} for your last check question "${l.check || ''}". Reply with ONE hint part only, at hint level ${n}.`);
+    } else if (s.request === 'summary') {
+      out.push(`SUMMARY REQUEST: write a summary card for the topic "${l.topic || 'this lesson'}" (see SUMMARY rule).`);
+    } else if (s.request === 'review') {
+      out.push(`DAILY REVIEW: the learner is starting a quick review of topics learned on earlier days: ${(l.review || []).join(', ')}. Write a short friendly heading "Quick review" (subject "Review", topic "Review"), no diagram, then ONE short check question on one of these topics. Ask one question at a time, mixing the topics; mark each answer as usual. After three answers, use the check-in choice with options ["Review more", "Back to learning"].`);
+    }
+    if (s.inkLines.length > 1) out.push(`The learner's writing has ${s.inkLines.length} lines; they are numbered 1-${s.inkLines.length} from the top in the image.`);
+    return out.length ? '\n\n' + out.join('\n') : '';
   }
 
   // Adds what happened to the learning history (dashboard).
@@ -141,10 +165,14 @@ export class MagicWriter {
         const same = L.topic && L.topic.toLowerCase() === topic.toLowerCase();
         L = same ? { ...L, check: '', awaiting: false, awaitingChoice: false } : { topic, subject, check: '', level: 2, answered: 0, sinceCheckIn: 0, awaiting: false };
         changed = true;
-        learnlog.add({ kind: 'lesson', topic, subject, question: s.question || '', ...where });
+        const next = (Array.isArray(p.next) ? p.next : []).map(String).filter(Boolean).slice(0, 2);
+        if (next.length) L.next = next;
+        learnlog.add({ kind: 'lesson', topic, subject, next, question: s.question || '', ...where });
       } else if (t === 'check' || t === 'quiz') {
         const check = String(p.text || p.question || '').slice(0, 300);
-        if (check) { L.check = check; L.awaiting = true; L.awaitingChoice = false; changed = true; }
+        if (check) { L.check = check; L.awaiting = true; L.awaitingChoice = false; L.hints = 0; L.trace = null; changed = true; }
+      } else if (t === 'hint') {
+        L.hints = Math.min(3, (L.hints || 0) + 1); changed = true;
       } else if (t === 'choice') {
         choice = (Array.isArray(p.options) ? p.options : []).map(String).filter(Boolean).slice(0, 3);
         L.awaiting = false; L.awaitingChoice = true; L.sinceCheckIn = 0; changed = true;
@@ -153,10 +181,12 @@ export class MagicWriter {
         L.level = Math.max(1, Math.min(5, (L.level || 2) + (result === 'correct' ? 1 : result === 'wrong' ? -1 : 0)));
         L.answered = (L.answered || 0) + 1;
         L.sinceCheckIn = (L.sinceCheckIn || 0) + 1;
-        L.lastResult = result; L.awaiting = false; changed = true;
-        learnlog.add({ kind: 'answer', result, level: L.level, topic: String(p.topic || L.topic || s.question || 'Practice').slice(0, 80), subject: p.subject || L.subject || 'General', ...where });
+        L.lastResult = result; L.awaiting = false; L.trace = null; changed = true;
+        if (p.mistake && result !== 'correct') L.mistakes = [...new Set([String(p.mistake).slice(0, 80), ...(L.mistakes || [])])].slice(0, 4);
+        this.app.onAnswer?.(result);
+        learnlog.add({ kind: 'answer', result, level: L.level, mistake: result !== 'correct' && p.mistake ? String(p.mistake).slice(0, 80) : '', topic: String(p.topic || L.topic || s.question || 'Practice').slice(0, 80), subject: p.subject || L.subject || 'General', ...where });
         if (result === 'correct') this.app.addStar?.();
-      } else if ((t === 'score' || t === 'grade') && (!p.label || /writ/i.test(p.label))) {
+      } else if ((t === 'score' || t === 'grade') && (!p.label || /writ|trac/i.test(p.label))) {
         learnlog.add({ kind: 'handwriting', score: +p.value || +p.score || 0, max: +p.max || +p.out_of || 10, ...where });
       }
     }
@@ -175,6 +205,7 @@ export class MagicWriter {
       g: { ...base, step: base.step * k, xh: base.xh * k, hxh: base.hxh * k },
     };
     p.y = y0 == null ? p.g.top : snap(p, y0);
+    for (const part of parts) if (/^mark$/i.test(part.type || '')) this.circleLine(p, s, part);
     const grey = s.board ? '#a9b5ad' : '#8a857b';
     if (fresh) {
       p.queue.push({ type: 'page' });
@@ -186,7 +217,7 @@ export class MagicWriter {
     return p;
   }
 
-  fit(s, parts, { startY, base, phoneK, pageEmpty }) {
+  fit(s, parts, { startY, base, phoneK, pageEmpty, forceFresh }) {
     const fits = p => !p.overflow;
     const search = (y0, fresh, minK) => {
       let best = this.plan(s, parts, { k: phoneK, y0, fresh, base });
@@ -200,6 +231,7 @@ export class MagicWriter {
       return best;
     };
     // 1) below the question, shrinking a little if needed; 2) otherwise a fresh page.
+    if (forceFresh) return search(null, true, 0.4) || this.plan(s, parts, { k: phoneK * 0.4, y0: null, fresh: true, base });
     return search(startY, false, pageEmpty ? 0.4 : 0.75)
       || (!pageEmpty && search(null, true, 0.4))
       || this.plan(s, parts, { k: phoneK * 0.4, y0: null, fresh: !pageEmpty, base });
@@ -213,13 +245,13 @@ export class MagicWriter {
     s.y = s.g.top;
   }
 
-  enqueue(s, pts, { color = s.color, size = 2.7, mul = 1 } = {}) {
+  enqueue(s, pts, { color = s.color, size = 2.7, mul = 1, page = null } = {}) {
     if (pts.length < 2) return;
     size *= s.k || 1;
     let len = 0;
     const cum = [0];
     for (let i = 2; i < pts.length; i += 2) { len += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]); cum.push(len); }
-    s.queue.push({ type: 'stroke', pts, cum, len, color, size, mul, prog: 0 });
+    s.queue.push({ type: 'stroke', pts, cum, len, color, size, mul, prog: 0, page });
   }
   pause(s, ms) { s.queue.push({ type: 'pause', ms }); }
 
@@ -257,6 +289,9 @@ export class MagicWriter {
     if (type === 'score' || type === 'grade') return this.layoutScore(s, part);
     if (type === 'check' || type === 'quiz') return this.layoutCheck(s, part);
     if (type === 'choice') return this.layoutChoice(s, part);
+    if (type === 'hint') return this.layoutHint(s, part);
+    if (type === 'mark') return this.layoutMarkNote(s, part);
+    if (type === 'trace') return this.layoutTrace(s, part);
     if (type === 'diagram' || part.kind) return this.layoutDiagram(s, part);
     const text = String(part.text ?? part.content ?? '').trim();
     if (!text) return;
@@ -314,7 +349,7 @@ export class MagicWriter {
   layoutFeedback(s, part) {
     const kind = verdict(part);
     const color = this.ink(s, kind === 'correct' ? 'green' : kind === 'partly' ? 'orange' : 'red');
-    const H = s.g.step * 1.5, top = s.y - s.g.step * 0.85, x = MARGIN_X;
+    const H = Math.min(s.g.step * 1.5, 100 * s.k), top = s.y - Math.min(s.g.step * 0.85, 60 * s.k), x = MARGIN_X;
     if (kind === 'correct') s.queue.push({ type: 'celebrate' });
     if (kind === 'wrong') {
       this.enqueue(s, roughLine(x + H * 0.15, top + H * 0.15, x + H * 0.85, top + H * 0.85, 0.5), { color, size: 4.2, mul: 1.4 });
@@ -375,7 +410,7 @@ export class MagicWriter {
     const lines = this.layoutText(s, 'Your turn: ' + text, { xh: s.g.xh * 1.05, indent: 18 * s.k, color, size: 3 });
     const w = Math.max(...lines.map(l => l.w)) + 46 * s.k;
     this.enqueue(s, roughRect(MARGIN_X - 8, top, Math.min(w, RIGHT - MARGIN_X + 16), s.y - s.g.step * 0.55 - top), { color, size: 2.6, mul: 1.6 });
-    this.layoutText(s, 'Write your answer below, then tap Start.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
+    this.layoutText(s, 'Write your answer below, then tap Submit.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
     s.y += s.g.step * 1.5; // room to answer
     this.pause(s, 500);
   }
@@ -397,6 +432,83 @@ export class MagicWriter {
     });
     this.layoutText(s, 'Tap a choice, or write A or B and tap Start.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
     this.pause(s, 500);
+  }
+
+  // A lightbulb and the hint, in warm orange.
+  layoutHint(s, part) {
+    const text = String(part.text || '').trim();
+    if (!text) return;
+    const color = this.ink(s, 'orange');
+    const r = s.g.step * 0.32, cx = MARGIN_X + r, cy = s.y - s.g.step * 0.55;
+    this.enqueue(s, roughEllipse(cx, cy, r, r * 1.1), { color, size: 3, mul: 1.6 });
+    this.enqueue(s, roughLine(cx - r * 0.45, cy + r * 1.35, cx + r * 0.45, cy + r * 1.35, 0.2), { color, size: 3, mul: 1.6 });
+    for (const a of [-0.9, -0.45, 0, 0.45, 0.9]) {
+      const ang = -Math.PI / 2 + a;
+      this.enqueue(s, roughLine(cx + Math.cos(ang) * r * 1.5, cy + Math.sin(ang) * r * 1.5, cx + Math.cos(ang) * r * 1.95, cy + Math.sin(ang) * r * 1.95, 0.1), { color, size: 2.4, mul: 2 });
+    }
+    s.queue.push({ type: 'say', text: 'Hint. ' + text });
+    this.layoutText(s, 'Hint: ' + text, { indent: r * 2 + 22 * s.k, color, size: 2.9 });
+    this.pause(s, 500);
+  }
+
+  // Red circle around line N of the learner's own working (drawn where they wrote it).
+  circleLine(p, s, part) {
+    const box = s.inkLines[(+part.line || 0) - 1];
+    if (!box) return;
+    const [x0, y0, x1, y1] = box, pad = 16;
+    const rk = p.k; p.k = 1; // the circle is sized to the ink, not to the answer's scale
+    this.enqueue(p, roughEllipse((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + pad * 1.6, (y1 - y0) / 2 + pad), { color: this.ink(s, 'red'), size: 3.4, mul: 1.6, page: s.inkPage });
+    p.k = rk;
+    this.pause(p, 400);
+  }
+  layoutMarkNote(s, part) {
+    const n = +part.line || 0, note = String(part.note || part.text || '').trim();
+    if (!note) return;
+    s.queue.push({ type: 'say', text: note });
+    this.layoutText(s, (n ? `Line ${n}: ` : '') + note, { color: this.ink(s, 'red'), size: 2.9 });
+    this.pause(s, 400);
+  }
+
+  // Dotted letters to trace, with a green dot where each stroke starts.
+  layoutTrace(s, part) {
+    const text = s.hand.normalize(String(part.text || '').slice(0, 12));
+    if (!text) return;
+    // Big letters: on 4-line paper they fill the red band; elsewhere about three ruled lines tall.
+    const xh = s.g.practice ? 40 * s.k : s.g.xh * 2.6;
+    const sc = s.hand.scale(xh), step = s.g.practice ? s.g.step : s.g.step * 2.6;
+    const space = s.hand.adv(' ', sc) * 1.8;
+    const wordW = s.hand.measure(text, sc) + space;
+    const repeats = Math.max(1, Math.floor((RIGHT - MARGIN_X - 10) / wordW)); // fill the row, like a copybook
+    s.traceGuides ||= []; s.traceText = text;
+    for (let row = 0; row < 2; row++) {
+      if (!s.g.practice) s.y += step - s.g.step;
+      if (s.y > BOTTOM) { this.newPage(s); if (s.planning) return; }
+      let x = MARGIN_X + 10;
+      for (const word of Array(repeats).fill(text).join(' ').split(' ')) {
+        for (const st of s.hand.line(word, x, s.y, sc, { jitter: 0 })) {
+          s.traceGuides.push(st);
+          // dashed guide: 5 units of ink, 4 units gap, along the letter's path
+          const on = 5 * s.k, off = 4 * s.k;
+          let dash = [st[0], st[1]], pos = 0;
+          for (let i = 2; i < st.length; i += 2) {
+            const x0 = st[i - 2], y0 = st[i - 1], x1 = st[i], y1 = st[i + 1], len = Math.hypot(x1 - x0, y1 - y0);
+            let t = 0;
+            while (t < len) {
+              const inDash = pos % (on + off) < on, room = (inDash ? on : on + off) - (pos % (on + off)), d = Math.min(room, len - t);
+              t += d; pos += d;
+              const x = x0 + (x1 - x0) * (t / len), y = y0 + (y1 - y0) * (t / len);
+              if (inDash) { dash.push(x, y); if (pos % (on + off) >= on - 1e-6 || t >= len) { if (pos % (on + off) >= on - 1e-6) { this.enqueue(s, dash, { color: '#8f897c', size: 2.2, mul: 4 }); dash = []; } } }
+              else if (!dash.length || pos % (on + off) < 1e-6) dash = [x, y];
+            }
+          }
+          if (dash.length >= 4) this.enqueue(s, dash, { color: '#8f897c', size: 2.2, mul: 4 });
+          this.enqueue(s, [st[0], st[1], st[0] + 0.1, st[1]], { color: '#2e9b5c', size: 7, mul: 4 }); // start here
+        }
+        x += s.hand.measure(word, sc) + space;
+      }
+      s.y += s.g.practice ? step : s.g.step;
+      this.pause(s, 200);
+    }
   }
 
   // ---------------------------------------------------------------- animation
@@ -493,10 +605,10 @@ export class MagicWriter {
       pts.push(Math.round(P[i * 2] * 10) / 10, Math.round(P[i * 2 + 1] * 10) / 10, Math.max(0.2, p));
     }
     const stroke = makeStroke('pen', c.color, c.size, pts, { ai: true, t: Date.now() });
-    const ed = this.editor;
-    if (!s.touched.has(s.page.id)) { ed.pushHistory(s.page); s.touched.add(s.page.id); }
-    if (ed.page === s.page) ed.appendStroke(stroke);
-    else { s.page.strokes.push(stroke); this.app.queueSave(s.page); }
+    const ed = this.editor, target = c.page || s.page;
+    if (!s.touched.has(target.id)) { ed.pushHistory(target); s.touched.add(target.id); }
+    if (ed.page === target) ed.appendStroke(stroke);
+    else { target.strokes.push(stroke); this.app.queueSave(target); }
     s.tip = [P[P.length - 2], P[P.length - 1]];
   }
 

@@ -99,6 +99,10 @@ export function learnerContext() {
     lines.push('- What you remember about this learner from earlier sessions (background only; never let it change the topic):');
     for (const m of mem) lines.push(`  * ${m.note}`);
   }
+  const safe = p?.childSafe ?? true;
+  if (safe || (p?.age && p.age < 13)) {
+    lines.push('', 'SAFETY (child-safe mode): keep everything age-appropriate and kind. Never ask for or repeat personal details (full name, address, school, phone, photos). If the learner writes about something unsafe, upsetting or not suitable for children, respond gently, suggest talking to a parent or teacher, and steer back to learning. If they go off-topic, answer briefly and kindly, then bring them back to the lesson.');
+  }
   lines.push('', 'MEMORY: if you notice something lasting and useful about the learner (an interest, something they find hard, a preferred way of learning, their level in a subject) that is not already listed above, add ONE final line {"type":"memory","note":"..."} (max 20 words). Do not add one otherwise.');
   return lines.join('\n');
 }

@@ -6,8 +6,8 @@ import { store } from './store.js';
 import { Editor } from './editor.js';
 import { MagicWriter } from './ai.js';
 import { loadHand } from './handwriting.js';
-import { learnlog, summary, fmtDuration } from './learnlog.js';
-import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds } from './ink.js';
+import { learnlog, summary, fmtDuration, dayKey } from './learnlog.js';
+import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds, inkLines } from './ink.js';
 
 const TEMPLATES = [
   ['lined', 'Ruled', 'Everyday notes'], ['blank', 'Plain', 'Draw freely'], ['fourline', '4-line', 'Handwriting practice'],
@@ -44,6 +44,7 @@ app.aiStatus = text => {
   $('#ai-status').classList.toggle('hidden', !text);
   if (text) $('#ai-status-text').textContent = text;
   $('#start-btn').classList.toggle('busy', !!text);
+  updateHintBtn();
 };
 
 // ---------------------------------------------------------------- saving
@@ -173,6 +174,8 @@ async function openNotebook(id) {
   closePops();
   $('#choice-bar').classList.add('hidden');
   updateStartLabel();
+  renderGoal(); renderTimer();
+  setTimeout(maybeOfferReview, 1500);
   await goToPage(Math.min(nb.lastPage || 0, nb.pageIds.length - 1));
 }
 
@@ -235,6 +238,8 @@ app.saveTurn = turn => {
 app.lesson = () => app.nb?.lesson || null;
 app.setLesson = l => {
   if (!app.nb) return;
+  const before = app.nb.lesson?.topic;
+  if (before && l.topic && before.toLowerCase() !== l.topic.toLowerCase()) resetSession(); // new topic, fresh clock
   app.nb.lesson = { ...l, at: Date.now() };
   store.putNotebook(app.nb);
   updateStartLabel();
@@ -245,16 +250,22 @@ function updateStartLabel() {
   const waiting = !!app.nb?.lesson?.awaiting;
   $('#start-btn span').textContent = waiting ? 'Submit' : 'Start';
   $('#start-btn').title = waiting ? 'Write your answer on the page, then tap Submit' : 'Write your question on the page, then tap Start';
+  updateHintBtn();
 }
 
 // "Keep practising / move on" choice buttons after a check-in.
 app.offerChoice = options => {
   const bar = $('#choice-bar');
-  bar.replaceChildren(...options.map((o, i) => h('button', { onclick: () => {
+  const l = app.nb?.lesson;
+  const isCheckIn = l && !l.review && !l.trace && !options.some(o => /^trace /i.test(o));
+  const all = isCheckIn ? [...options, 'Make a summary card'] : options;
+  bar.replaceChildren(...all.map((o, i) => h('button', { onclick: () => {
     bar.classList.add('hidden');
-    runAsk({ question: o, quiet: true, anchorY: editor.contentBottom() });
-  } }, h('b', {}, 'ABC'[i]), o)));
+    if (o === 'Make a summary card') runAsk({ question: 'Make a summary card', quiet: true, request: 'summary', fresh: true });
+    else runAsk({ question: o, quiet: true, anchorY: editor.contentBottom() });
+  } }, h('b', {}, 'ABCD'[i]), o)));
   bar.classList.remove('hidden');
+  if (isCheckIn) setTimeout(() => proficiencyPop('checkin'), 900);
 };
 
 // Used by the magic writer when an answer runs past the bottom of the page.
@@ -492,11 +503,13 @@ $('#start-btn').onclick = () => {
   if (!p) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   const strokes = questionInk();
   if (!strokes.length) return toast(app.nb?.lesson?.awaiting ? 'Write your answer on the page, then tap Submit.' : 'Write your question on the page, then tap Start.');
-  if (!p.vision) return toast(`"${p.name}" can't read handwriting. Choose a vision model in Settings, or use ⋯ → Type a question instead.`, 8000);
-  const image = strokesImage(strokes, editor.page.template);
+  if (!p.vision && !app.nb?.lesson?.trace) return toast(`"${p.name}" can't read handwriting. Choose a vision model in Settings, or use ⋯ → Type a question instead.`, 8000);
+  if (app.nb?.lesson?.trace) { editor.clearSelection(); return scoreTracing(strokes); }
+  const lines = inkLines(strokes);
+  const image = strokesImage(strokes, editor.page.template, 1100, lines);
   const anchorY = unionBounds(strokes)[3];
   editor.clearSelection();
-  runAsk({ question: '', image, anchorY });
+  runAsk({ question: '', image, anchorY, inkLines: lines });
 };
 
 function openTypeDialog() {
@@ -549,6 +562,10 @@ window.addEventListener('afterprint', () => $('#print-root').replaceChildren());
 
 function openSettings() {
   const dlg = $('#settings-dlg');
+  if (!dlg.open && !pinOk()) return false;
+  $('#set-goal').value = String(settings.get('dailyGoal') || 5);
+  $('#set-break').value = String(settings.get('breakAfter') || 'auto');
+  renderPinUI();
   renderFonts();
   $('#set-speed').value = settings.get('speed');
   $('#set-effect').value = settings.get('writeEffect');
@@ -592,6 +609,8 @@ async function renderFonts() {
 }
 $('#set-speed').onchange = e => settings.set('speed', e.target.value);
 $('#set-effect').onchange = e => settings.set('writeEffect', e.target.value);
+$('#set-goal').onchange = e => { settings.set('dailyGoal', +e.target.value); renderGoal(); };
+$('#set-break').onchange = e => { settings.set('breakAfter', e.target.value); renderTimer(); };
 $('#set-writeq').onchange = e => settings.set('writeQuestion', e.target.checked);
 $('#set-narrate').onchange = e => settings.set('narrate', e.target.checked);
 $('#set-finger').onchange = e => setFingerMode(e.target.value);
@@ -625,6 +644,7 @@ function renderProviders() {
 
 function editProvider(p) {
   const dlg = $('#prov-dlg');
+  if (!$('#settings-dlg').open && localStorage.getItem('inkwell.pin')) return; // locked behind the parent PIN
   const isNew = !p;
   p = p || { id: '', name: '', type: 'openai', baseUrl: 'https://', model: '', vision: false, apiKey: '' };
   const fill = v => {
@@ -788,6 +808,7 @@ async function showDashboard(from) {
         h('b', {}, t.name),
         h('span', { class: 'level ' + t.level }, t.level),
         h('small', {}, `Learned ${fmtDate(t.first)} · ${detail}`),
+        t.mistakes?.length ? h('span', { class: 'weak' }, 'Practise: ' + t.mistakes.slice(0, 2).join('; ')) : null,
         h('span', { class: 'meter', title: `${Math.round(t.mastery * 100)}%` }, h('i', { style: { width: `${Math.round(t.mastery * 100)}%` } }))));
     }
   }
@@ -809,7 +830,20 @@ async function showDashboard(from) {
     h('small', {}, fmtDate(e.at)))));
   side.append(h('div', { class: 'card' }, h('h3', {}, 'Recent activity'), d.recent.length ? recent : h('p', { class: 'hint' }, 'Nothing yet.')));
 
-  body.replaceChildren(tiles, timeCard, h('div', { class: 'dash-cols' }, topicsCard, side));
+  // Learning path: topics in the order learned, then suggested next topics.
+  const pathCard = h('div', { class: 'card' }, h('h3', {}, 'Learning path'), h('p', { class: 'card-sub' }, 'What you have learned, and what to learn next (dashed).'));
+  for (const [subject, list] of Object.entries(d.subjects)) {
+    const ordered = [...list].sort((a, b) => a.first - b.first);
+    const learned = new Set(ordered.map(t => t.name.toLowerCase()));
+    const next = [...new Set(ordered.flatMap(t => t.next || []))].filter(n => !learned.has(n.toLowerCase())).slice(0, 2);
+    const nodes = [];
+    ordered.forEach((t, i) => { if (i) nodes.push(h('span', { class: 'arrow' }, '→')); nodes.push(h('span', { class: 'node ' + t.level, title: t.level }, t.name)); });
+    next.forEach(n => { nodes.push(h('span', { class: 'arrow' }, '→')); nodes.push(h('span', { class: 'node next', title: 'Suggested next' }, n)); });
+    pathCard.append(h('div', { class: 'subject' }, subject), h('div', { class: 'path' }, ...nodes));
+  }
+  const badges = h('div', { class: 'card' }, h('h3', {}, 'Badges'),
+    h('div', { class: 'badges' }, ...badgesFor(d).map(([icon, name, got]) => h('span', { class: 'badge-item' + (got ? '' : ' locked'), title: got ? 'Earned' : 'Not yet' }, h('i', {}, icon), name))));
+  body.replaceChildren(tiles, timeCard, pathCard, h('div', { class: 'dash-cols' }, topicsCard, side), badges);
   const days = d.days.map((x, i) => ({ value: x.minutes, label: x.date.toLocaleDateString([], { weekday: 'narrow' }) + ' ' + x.date.getDate(), tip: `${x.minutes} min · ${x.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`, today: i === d.days.length - 1 }));
   timeCard.append(columns(timeCard, days, null, 180));
 }
@@ -906,6 +940,282 @@ app.celebrate = () => {
   setTimeout(() => box.remove(), 3200);
 };
 
+// ---------------------------------------------------------------- pop-up card (fades away by itself)
+
+let popTimer = null;
+function showPop({ title, big, sub, meter, text, actions = [], ttl = 9000 }) {
+  const c = $('#pop-card');
+  clearTimeout(popTimer);
+  c.classList.remove('fading', 'hidden');
+  c.replaceChildren(...[
+    h('h4', {}, title),
+    big ? h('div', { class: 'big' }, big, sub ? h('small', { style: { color: sub.color } }, sub.text) : null) : null,
+    meter != null ? h('span', { class: 'meter' }, h('i', { style: { width: `${Math.round(meter * 100)}%` } })) : null,
+    text ? h('p', {}, text) : null,
+    actions.length ? h('div', { class: 'row' }, ...actions.map(a => h('button', { class: 'btn' + (a.primary ? ' primary' : ''), onclick: () => { hidePop(true); a.run?.(); } }, a.label))) : null,
+  ].filter(Boolean));
+  c.onpointerdown = () => clearTimeout(popTimer); // touching it keeps it open
+  popTimer = setTimeout(() => hidePop(), ttl);
+}
+function hidePop(fast) {
+  const c = $('#pop-card');
+  c.classList.add('fading');
+  setTimeout(() => c.classList.add('hidden'), fast ? 300 : 900);
+}
+
+// ---------------------------------------------------------------- session timer & breaks
+
+let sessionStart = Date.now(), lastTick = Date.now(), breakNudged = false, hiddenAt = 0;
+const sessionSecs = () => Math.floor((Date.now() - sessionStart) / 1000);
+function breakLimit() {
+  const v = settings.get('breakAfter') || 'auto';
+  if (v !== 'auto') return +v;
+  const p = profile.get();
+  return (p?.age && p.age < 13) || ['kids', 'middle'].includes(p?.level) ? 20 : 40;
+}
+function resetSession() { sessionStart = Date.now(); breakNudged = false; renderTimer(); }
+function renderTimer() {
+  const secs = sessionSecs(), m = Math.floor(secs / 60);
+  $('#session-timer span').textContent = m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} m` : `${m}:${String(secs % 60).padStart(2, '0')}`;
+  const lim = breakLimit();
+  $('#session-timer').classList.toggle('long', !!lim && m >= lim);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) resetSession(); // away 5+ minutes counts as a break
+});
+setInterval(() => {
+  const now = Date.now();
+  if (now - lastTick > 5 * 60 * 1000) resetSession(); // app was suspended for a while
+  lastTick = now;
+  if (document.hidden || $('#editor').classList.contains('hidden')) return;
+  renderTimer();
+  const lim = breakLimit();
+  if (lim && !breakNudged && sessionSecs() >= lim * 60 && !writer.busy) { breakNudged = true; proficiencyPop('break'); }
+}, 1000);
+
+let breakTimer = null;
+function startBreak() {
+  writer.stop();
+  const total = (breakLimit() <= 20 ? 5 : 10) * 60;
+  const end = Date.now() + total * 1000;
+  $('#break-screen').classList.remove('hidden');
+  const tick = () => {
+    const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+    $('#break-clock').textContent = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Ready when you are!';
+    if (!left) clearInterval(breakTimer);
+  };
+  clearInterval(breakTimer); tick(); breakTimer = setInterval(tick, 1000);
+}
+$('#break-done').onclick = () => {
+  clearInterval(breakTimer);
+  $('#break-screen').classList.add('hidden');
+  resetSession();
+  toast('Welcome back! The session clock starts again.');
+};
+
+// ---------------------------------------------------------------- proficiency pop-up
+
+const LEVEL_COLOR = { Mastered: '#1f7a45', Good: '#2448a8', Learning: '#a85a0c', New: '#77736b' };
+async function topicProficiency(topic) {
+  const d = await summary();
+  for (const list of Object.values(d.subjects)) for (const t of list) {
+    if (t.name.toLowerCase() !== topic.toLowerCase()) continue;
+    const l = app.nb?.lesson, lvl = l?.topic?.toLowerCase() === topic.toLowerCase() ? (l.level || 2) : 2;
+    // How much they know: mostly accuracy, plus how far up the difficulty ladder they've climbed.
+    const pct = t.attempts ? Math.round((t.mastery * 0.75 + ((lvl - 1) / 4) * 0.25) * 100) : 0;
+    return { pct, level: t.level, t };
+  }
+  return null;
+}
+async function proficiencyPop(reason) {
+  const l = app.nb?.lesson;
+  const mins = Math.max(1, Math.floor(sessionSecs() / 60));
+  const actions = [{ label: 'Take a break', run: startBreak }, { label: 'Keep going', primary: true }];
+  const p = l?.topic && !l.review ? await topicProficiency(l.topic) : null;
+  if (!p) {
+    if (reason === 'break') showPop({ title: 'Time for a break?', big: `${mins} min`, text: 'You have been learning without a break. A short rest helps your brain remember.', actions, ttl: 14000 });
+    return;
+  }
+  showPop({
+    title: `${l.topic} · how much you know`, big: `${p.pct}%`, sub: { text: p.level, color: LEVEL_COLOR[p.level] }, meter: p.pct / 100,
+    text: reason === 'break'
+      ? `You've been learning for ${mins} minutes without a break. A short break helps you remember. Stop here, or keep going?`
+      : `${p.t.correct} of ${p.t.attempts} answers right so far. A good moment for a short break, or keep going!`,
+    actions, ttl: 12000,
+  });
+}
+
+// ---------------------------------------------------------------- daily goal & badges
+
+function goalState() {
+  try { const g = JSON.parse(localStorage.getItem('inkwell.goal') || '{}'); if (g.date === dayKey()) return g; } catch {}
+  return { date: dayKey(), count: 0, done: false };
+}
+function renderGoal() {
+  const goal = +settings.get('dailyGoal') || 5, g = goalState(), f = Math.min(1, g.count / goal), C = 2 * Math.PI * 15;
+  $('#goal-ring').innerHTML = `<svg viewBox="0 0 38 38"><circle class="track" cx="19" cy="19" r="15" stroke-width="4"/><circle class="fill" cx="19" cy="19" r="15" stroke-width="4" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - f)}" transform="rotate(-90 19 19)"/><text x="19" y="22.5" text-anchor="middle">${g.count}/${goal}</text></svg>`;
+  $('#goal-ring').classList.toggle('done', g.count >= goal);
+  $('#goal-ring').title = `Today's goal: ${g.count} of ${goal} questions answered`;
+}
+app.onAnswer = () => {
+  const g = goalState(), goal = +settings.get('dailyGoal') || 5;
+  g.count++;
+  if (g.count >= goal && !g.done) {
+    g.done = true;
+    const days = JSON.parse(localStorage.getItem('inkwell.goalDays') || '[]');
+    if (!days.includes(g.date)) days.push(g.date);
+    localStorage.setItem('inkwell.goalDays', JSON.stringify(days.slice(-400)));
+    setTimeout(() => { app.celebrate(); showPop({ title: "Today's goal", big: 'Goal reached!', text: `You answered ${goal} questions today. Brilliant work!`, ttl: 8000 }); }, 2500);
+  }
+  localStorage.setItem('inkwell.goal', JSON.stringify(g));
+  renderGoal();
+};
+$('#goal-ring').onclick = () => { const g = goalState(); toast(`Today's goal: ${g.count} of ${+settings.get('dailyGoal') || 5} questions answered.`); };
+
+function badgesFor(d) {
+  const goalDays = JSON.parse(localStorage.getItem('inkwell.goalDays') || '[]').length;
+  const all = Object.values(d.subjects).flat();
+  const best = Math.max(0, ...d.handwriting.map(x => (x.score / x.max) * 10));
+  return [
+    ['📘', 'First lesson', d.topicCount >= 1], ['⭐', 'First star', d.stars >= 1], ['🌟', '25 stars', d.stars >= 25], ['🏆', '100 stars', d.stars >= 100],
+    ['🔥', '3-day streak', d.streak >= 3], ['🚀', '7-day streak', d.streak >= 7], ['🎯', 'Daily goal', goalDays >= 1], ['📅', 'Goal on 7 days', goalDays >= 7],
+    ['🧠', 'Topic mastered', all.some(t => t.level === 'Mastered')], ['🗺️', '5 topics', d.topicCount >= 5], ['✍️', 'Neat writer (8/10)', best >= 8],
+  ];
+}
+
+// ---------------------------------------------------------------- daily review (spaced repetition)
+
+const REVIEW_DAYS = [1, 3, 7, 14, 30];
+function dueTopics(d) {
+  const reviews = JSON.parse(localStorage.getItem('inkwell.reviews') || '{}'), now = Date.now(), DAY = 864e5, out = [];
+  for (const list of Object.values(d.subjects)) for (const t of list) {
+    const r = reviews[t.name.toLowerCase()] || { count: 0, last: t.first };
+    if ((now - r.last) / DAY >= REVIEW_DAYS[Math.min(r.count, REVIEW_DAYS.length - 1)] - 0.25) out.push(t.name);
+  }
+  return out.slice(0, 4);
+}
+async function maybeOfferReview() {
+  if (localStorage.getItem('inkwell.reviewOffered') === dayKey()) return;
+  const due = dueTopics(await summary());
+  if (!due.length) return;
+  localStorage.setItem('inkwell.reviewOffered', dayKey());
+  showPop({
+    title: 'Daily review', big: `${due.length} topic${due.length === 1 ? '' : 's'}`,
+    text: `Time to refresh: ${due.join(', ')}. A few quick questions help you remember for much longer.`,
+    actions: [{ label: 'Later' }, { label: 'Start review', primary: true, run: () => startReview(due) }], ttl: 15000,
+  });
+}
+function startReview(due) {
+  const reviews = JSON.parse(localStorage.getItem('inkwell.reviews') || '{}');
+  for (const t of due) { const k = t.toLowerCase(), r = reviews[k] || { count: 0 }; reviews[k] = { count: r.count + 1, last: Date.now() }; }
+  localStorage.setItem('inkwell.reviews', JSON.stringify(reviews));
+  app.setLesson({ topic: 'Review', subject: 'Review', review: due, level: 2, answered: 0, sinceCheckIn: 0 });
+  runAsk({ question: 'Start my daily review', quiet: true, request: 'review', anchorY: editor.contentBottom() });
+}
+
+// ---------------------------------------------------------------- hints
+
+function updateHintBtn() {
+  const l = app.nb?.lesson;
+  const show = !!(l?.awaiting && !l.trace && (l.hints || 0) < 3 && !writer.busy && !$('#editor').classList.contains('hidden'));
+  $('#hint-btn').classList.toggle('hidden', !show);
+  if (show) $('#hint-btn').lastChild.textContent = (l.hints || 0) ? `Another hint (${l.hints}/3)` : 'Need a hint?';
+}
+$('#hint-btn').onclick = () => runAsk({ question: 'Can I have a hint?', quiet: true, request: 'hint', anchorY: editor.contentBottom() });
+
+// ---------------------------------------------------------------- tracing practice (scored on the device)
+
+function scoreTracing(strokes) {
+  const L = app.nb.lesson, guides = L.trace.guides;
+  const gp = [], up = [];
+  for (const g of guides) for (let i = 0; i < g.length; i += 2) gp.push(g[i], g[i + 1]);
+  for (const st of strokes) for (let i = 0; i < st.pts.length; i += 3) up.push(st.pts[i], st.pts[i + 1]);
+  const R2 = 15 * 15;
+  const near = (x, y, arr) => { for (let i = 0; i < arr.length; i += 2) { const dx = arr[i] - x, dy = arr[i + 1] - y; if (dx * dx + dy * dy <= R2) return true; } return false; };
+  let cov = 0, acc = 0;
+  for (let i = 0; i < gp.length; i += 2) if (near(gp[i], gp[i + 1], up)) cov++;
+  for (let i = 0; i < up.length; i += 2) if (near(up[i], up[i + 1], gp)) acc++;
+  const coverage = cov / Math.max(1, gp.length / 2), accuracy = acc / Math.max(1, up.length / 2);
+  const score = Math.max(0, Math.min(10, Math.round(10 * (0.6 * coverage + 0.4 * accuracy))));
+  const result = score >= 8 ? 'correct' : score >= 5 ? 'partly' : 'wrong';
+  const praise = score >= 8 ? 'Super neat tracing! Your pen stayed right on the dots.' : score >= 5 ? 'Good effort! You traced most of it nicely.' : 'Good try! Tracing takes practice. Let\'s do it again.';
+  const tip = coverage < 0.75 ? 'Tip: trace every part of each letter, from the green dot to the end.'
+    : accuracy < 0.75 ? 'Tip: go slowly and keep your pen on the dots.'
+    : 'Tip: now try writing it once more on your own, without the dots.';
+  app.setLesson({ ...L, trace: null, awaiting: false });
+  runAsk({
+    question: '', quiet: true, anchorY: unionBounds(strokes)[3],
+    parts: [
+      { type: 'score', value: score, max: 10, label: 'Tracing' },
+      { type: 'feedback', result, topic: 'Handwriting practice', subject: 'Handwriting', text: praise },
+      { type: 'bullet', text: tip },
+      { type: 'choice', text: 'What next?', options: [`Trace "${L.trace.text}" again`, 'Practise a new word'] },
+    ],
+  });
+}
+
+// ---------------------------------------------------------------- parents: PIN and weekly report
+
+function pinOk() {
+  const pin = localStorage.getItem('inkwell.pin');
+  if (!pin) return true;
+  const v = prompt('Parent PIN');
+  if (v === pin) return true;
+  if (v != null) toast('Wrong PIN.');
+  return false;
+}
+function renderPinUI() {
+  const has = !!localStorage.getItem('inkwell.pin');
+  $('#pin-btn').textContent = has ? 'Change or remove PIN' : 'Set a parent PIN';
+  $('#pin-hint').textContent = has ? 'Settings are locked with a PIN. It is asked for each time Settings opens.' : 'A PIN locks Settings, including AI models and API keys, so children can\'t change them.';
+}
+$('#pin-btn').onclick = () => {
+  const v = prompt(localStorage.getItem('inkwell.pin') ? 'New 4-digit PIN (leave empty to remove the PIN)' : 'Choose a 4-digit parent PIN');
+  if (v == null) return;
+  if (!v.trim()) { localStorage.removeItem('inkwell.pin'); toast('PIN removed.'); }
+  else if (/^\d{4,8}$/.test(v.trim())) { localStorage.setItem('inkwell.pin', v.trim()); toast('PIN set. Settings now ask for it.'); }
+  else toast('Use 4 to 8 digits.');
+  renderPinUI();
+};
+
+async function weeklyReport() {
+  const d = await summary(), p = profile.get() || {};
+  const log = await learnlog.list(), since = Date.now() - 7 * 864e5, week = log.filter(e => e.at >= since);
+  const ans = week.filter(e => e.kind === 'answer'), right = ans.filter(e => e.result === 'correct').length;
+  const learned = [...new Set(week.filter(e => e.kind === 'lesson' && e.subject !== 'Review').map(e => e.topic))];
+  const mistakes = [...new Set(week.map(e => e.mistake).filter(Boolean))];
+  const hw = week.filter(e => e.kind === 'handwriting');
+  const all = Object.values(d.subjects).flat();
+  const from = new Date(since).toLocaleDateString([], { day: 'numeric', month: 'short' }), to = new Date().toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  const row = (...c) => h('tr', {}, ...c.map(x => h('td', {}, x)));
+  const report = h('div', { class: 'report' },
+    h('h1', {}, `${p.name || 'Learner'}'s weekly learning report`),
+    h('div', { class: 'muted' }, `${from} – ${to}${p.age ? ` · age ${p.age}` : ''}`),
+    h('div', { class: 'kpis' },
+      h('div', {}, h('b', {}, fmtDuration(d.weekSecs)), 'time learning'),
+      h('div', {}, h('b', {}, String(learned.length)), 'new topics'),
+      h('div', {}, h('b', {}, ans.length ? `${Math.round((right / ans.length) * 100)}%` : '–'), `${right} of ${ans.length} answers right`),
+      h('div', {}, h('b', {}, `${d.streak} days`), 'learning streak')),
+    h('h2', {}, 'Time per day'),
+    h('table', {}, h('tr', {}, ...d.days.slice(-7).map(x => h('th', {}, x.date.toLocaleDateString([], { weekday: 'short' })))), h('tr', {}, ...d.days.slice(-7).map(x => h('td', {}, `${x.minutes} min`)))),
+    h('h2', {}, 'Topics and proficiency'),
+    all.length ? h('table', {}, h('tr', {}, h('th', {}, 'Topic'), h('th', {}, 'Subject'), h('th', {}, 'Level'), h('th', {}, 'Answers right')),
+      ...all.map(t => row(t.name, t.subject, t.level, t.attempts ? `${t.correct} of ${t.attempts}` : 'not checked yet'))) : h('p', { class: 'muted' }, 'No topics yet.'),
+    h('h2', {}, 'Things to practise'),
+    mistakes.length ? h('ul', {}, ...mistakes.map(m => h('li', {}, m))) : h('p', { class: 'muted' }, 'No repeated mistakes this week.'),
+    h('h2', {}, 'Handwriting'),
+    hw.length ? h('p', {}, `Average score ${(hw.reduce((a, e) => a + (e.score / (e.max || 10)) * 10, 0) / hw.length).toFixed(1)}/10 over ${hw.length} check${hw.length === 1 ? '' : 's'}.`) : h('p', { class: 'muted' }, 'No handwriting checks this week.'),
+    h('h2', {}, 'Suggested next topics'),
+    h('p', {}, [...new Set(log.filter(e => e.next?.length).slice(-5).flatMap(e => e.next))].filter(n => !all.some(t => t.name.toLowerCase() === n.toLowerCase())).slice(0, 4).join(', ') || '–'),
+    h('p', { class: 'muted', style: { marginTop: '18pt' } }, `Made by Inkwell on ${new Date().toLocaleString()}.`));
+  $('#print-root').replaceChildren(report);
+  toast('In the print screen, choose "Save to Files" (or share) to keep the PDF.', 6000);
+  setTimeout(() => window.print(), 300);
+}
+$('#report-btn').onclick = weeklyReport;
+$('#dash-report').onclick = weeklyReport;
+
 // ---------------------------------------------------------------- learner profile & memories
 
 function openProfile(first = false) {
@@ -917,6 +1227,7 @@ function openProfile(first = false) {
   $('#pf-age').value = p.age || '';
   $('#pf-level').replaceChildren(...LEVELS.map(([v, l]) => h('option', { value: v, selected: v === (p.level || 'basics') }, l)));
   $('#pf-interests').value = p.interests || '';
+  $('#pf-safe').checked = p.childSafe ?? true;
   $('#pf-styles').replaceChildren(...STYLES.map(([v, l]) => h('label', {}, h('input', { type: 'checkbox', value: v, checked: (p.styles || ['diagrams', 'steps']).includes(v) }), l)));
   let levelTouched = !!p.level;
   $('#pf-level').onchange = () => { levelTouched = true; };
@@ -929,6 +1240,7 @@ function openProfile(first = false) {
       ...p, name: $('#pf-name').value.trim(), age: +$('#pf-age').value || null, level,
       shift: level !== p.level ? 0 : p.shift || 0,
       interests: $('#pf-interests').value.trim(),
+      childSafe: $('#pf-safe').checked,
       styles: $$('#pf-styles input:checked').map(i => i.value),
     });
     dlg.close();
@@ -982,6 +1294,7 @@ $('#feedback').addEventListener('click', e => {
   if (!localStorage.getItem('inkwell.mig.speed')) { if (settings.get('speed') === 'normal') settings.set('speed', 'auto'); localStorage.setItem('inkwell.mig.speed', '1'); }
   setTool('pen');
   updatePaperBtn();
+  renderGoal(); renderTimer();
   if (!profile.get()) setTimeout(() => openProfile(true), 400);
   let nbs = await store.listNotebooks();
   if (!nbs.length) { await createNotebook('My notebook', 'lined'); nbs = await store.listNotebooks(); }
