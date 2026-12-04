@@ -1,0 +1,9 @@
+{
+  "name": "inkwell-notebook",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "node dev/dev-server.mjs"
+  }
+}

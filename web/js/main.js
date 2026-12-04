@@ -1,5 +1,6 @@
 import { $, $$, h, uid, toast, settings, debounce, fmtDate } from './util.js';
 import { providerStore, testProvider, testConnection, PRESETS } from './providers.js';
+import { account } from './account.js';
 import { APP_VERSION } from './version.js';
 import { profile, memories, LEVELS, STYLES, levelForAge } from './profile.js';
 import { store } from './store.js';
@@ -463,6 +464,7 @@ $('#sel-menu').addEventListener('click', e => {
 });
 
 function currentProvider() {
+  if (account.hosted) return account.signedIn ? account.provider() : null;
   const list = providerStore.list();
   return list.find(p => p.id === settings.get('providerId')) || list[0] || null;
 }
@@ -478,9 +480,11 @@ function checkVision() {
 
 // ---------------------------------------------------------------- Start: read the handwritten question
 
-function runAsk(opts) {
+async function runAsk(opts) {
   if (writer.busy) writer.stop(); // a new question interrupts; the conversation so far is kept
-  if (!currentProvider()) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
+  if (account.hosted) {
+    if (!(await account.token())) return showAuth('Please sign in again.');
+  } else if (!currentProvider()) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   $('#feedback').classList.add('hidden');
   $('#choice-bar').classList.add('hidden');
   if (app.nb) app.nb.lastAskAt = Date.now();
@@ -500,7 +504,7 @@ function questionInk() {
 
 $('#start-btn').onclick = () => {
   const p = currentProvider();
-  if (!p) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
+  if (!p) { if (account.hosted) return showAuth(); toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   const strokes = questionInk();
   if (!strokes.length) return toast(app.nb?.lesson?.awaiting ? 'Write your answer on the page, then tap Submit.' : 'Write your question on the page, then tap Start.');
   if (!p.vision && !app.nb?.lesson?.trace) return toast(`"${p.name}" can't read handwriting. Choose a vision model in Settings, or use ⋯ → Type a question instead.`, 8000);
@@ -575,7 +579,13 @@ function openSettings() {
   $('#app-version').textContent = APP_VERSION;
   const drawColors = () => $('#set-colors').replaceChildren(...COLORS.slice(0, 7).map(c => swatch(c, c === settings.get('aiColor'), () => { settings.set('aiColor', c); drawColors(); })));
   drawColors();
-  renderProviders();
+  $('#models-section').classList.toggle('hidden', account.hosted);
+  $('#acct-section').classList.toggle('hidden', !account.hosted);
+  if (account.hosted) {
+    $('#acct-email').textContent = account.session?.email || 'Signed in';
+    $('#acct-usage').textContent = 'Checking today\'s answers…';
+    account.me().then(m => { if (m) $('#acct-usage').textContent = `${m.used} of ${m.quota} answers used today${m.role === 'admin' ? ' · admin' : ''}`; });
+  } else renderProviders();
   renderLearner();
   if (!dlg.open) dlg.showModal();
 }
@@ -1245,7 +1255,7 @@ function openProfile(first = false) {
     });
     dlg.close();
     renderLearner();
-    if (first && !providerStore.list().length) { toast('Now connect an AI model.', 3000); openSettings(); editProvider(null); }
+    if (first && !account.hosted && !providerStore.list().length) { toast('Now connect an AI model.', 3000); openSettings(); editProvider(null); }
   };
   dlg.showModal();
 }
@@ -1288,9 +1298,48 @@ $('#feedback').addEventListener('click', e => {
   toast(kind === 'right' ? "Great, I'll keep this level." : kind === 'easy' ? "Got it, I'll go a bit deeper next time." : "Got it, I'll explain more simply next time.");
 });
 
+// ---------------------------------------------------------------- sign in (hosted beta)
+
+let authMode = 'login', afterAuth = null;
+function setAuthMode(mode) {
+  authMode = mode;
+  $$('#auth-seg button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  $('#au-code-wrap').classList.toggle('hidden', mode !== 'signup' || account.signupOpen);
+  $('#au-go').textContent = mode === 'signup' ? 'Create account' : 'Sign in';
+  $('#au-pass').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
+  $('#au-msg').textContent = '';
+}
+function showAuth(message) {
+  writer.stop();
+  for (const v of ['#library', '#editor', '#dashboard']) $(v).classList.add('hidden');
+  $('#auth').classList.remove('hidden');
+  setAuthMode(authMode);
+  if (message) $('#au-msg').textContent = message;
+}
+$$('#auth-seg button').forEach(b => b.onclick = () => setAuthMode(b.dataset.mode));
+$('#auth-form').onsubmit = async e => {
+  e.preventDefault();
+  const email = $('#au-email').value.trim(), password = $('#au-pass').value;
+  $('#au-go').disabled = true; $('#au-msg').textContent = '';
+  try {
+    if (authMode === 'signup') await account.signup(email, password, $('#au-code').value.trim());
+    else await account.login(email, password);
+    $('#auth').classList.add('hidden');
+    $('#au-pass').value = '';
+    (afterAuth || startApp)();
+  } catch (err) { $('#au-msg').textContent = err.message; }
+  $('#au-go').disabled = false;
+};
+$('#acct-signout').onclick = () => {
+  if (!confirm('Sign out of Inkwell on this device? Your notebooks stay on this device.')) return;
+  account.signOut();
+  $('#settings-dlg').close();
+  showAuth();
+};
+
 // ---------------------------------------------------------------- start
 
-(async function start() {
+async function startApp() {
   if (!localStorage.getItem('inkwell.mig.speed')) { if (settings.get('speed') === 'normal') settings.set('speed', 'auto'); localStorage.setItem('inkwell.mig.speed', '1'); }
   setTool('pen');
   updatePaperBtn();
@@ -1302,4 +1351,12 @@ $('#feedback').addEventListener('click', e => {
   if (last && nbs.some(n => n.id === last)) openNotebook(last);
   else if (nbs.length === 1) openNotebook(nbs[0].id);
   else showLibrary();
+}
+
+(async function boot() {
+  await account.detect();
+  if (account.hosted) {
+    if (!account.signedIn || !(await account.me())) return showAuth();
+  }
+  startApp();
 })();

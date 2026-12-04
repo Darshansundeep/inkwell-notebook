@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/admin.css">
+<link rel="icon" href="icon.png">
+<title>Inkwell admin</title>
+</head>
+<body class="admin">
+
+<section id="a-login" class="view hidden">
+  <div class="auth-box">
+    <h1>Inkwell admin</h1>
+    <p class="auth-sub">Sign in with an admin account</p>
+    <form id="a-login-form">
+      <label class="field">Email <input id="a-email" type="email" autocomplete="email" required></label>
+      <label class="field">Password <input id="a-pass" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary auth-go" type="submit">Sign in</button>
+      <p class="auth-msg" id="a-msg"></p>
+    </form>
+  </div>
+</section>
+
+<section id="a-main" class="view hidden">
+  <header class="a-head">
+    <b>Inkwell admin</b>
+    <nav id="a-tabs">
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="models">Models</button>
+      <button data-tab="users">Users</button>
+      <button data-tab="invites">Invites</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+    <div class="spacer"></div>
+    <a class="btn ghost" href="/">Open app</a>
+    <button class="btn" id="a-signout">Sign out</button>
+  </header>
+  <main class="a-body" id="a-body"></main>
+</section>
+
+<dialog id="a-dlg" class="sheet"></dialog>
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="js/admin.js"></script>
+</body>
+</html>

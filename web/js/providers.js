@@ -190,7 +190,7 @@ async function* streamAnthropic(p, req, signal) {
 // Explains the usual reasons a direct browser call fails.
 export function explainFetchError(p, e) {
   if (e.name === 'AbortError') return 'Cancelled.';
-  if (!(e instanceof TypeError)) return e.message;
+  if (!(e instanceof TypeError)) return String(e.message).replace(/^\d{3}: /, '');
   if (location.protocol === 'https:' && /^http:/i.test(p.baseUrl)) {
     return `The app runs on https, so it cannot call the plain http address ${p.baseUrl}. Give your model server an https address (for example with "tailscale serve" or a Cloudflare Tunnel).`;
   }

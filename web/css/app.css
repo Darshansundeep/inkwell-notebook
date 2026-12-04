@@ -47,6 +47,20 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
 .icon.active { background: var(--ink); color: #fff; }
 .chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 13px; font-size: 14px; }
 
+/* ---------------------------------------------------------------- sign in */
+#auth { display: grid; place-items: center; overflow-y: auto; }
+#auth.hidden { display: none !important; }
+.auth-box { width: min(400px, 92vw); text-align: center; padding: 24px 0 40px; }
+.auth-logo { width: 56px; height: 56px; }
+.auth-box h1 { margin: 8px 0 2px; font-size: 30px; letter-spacing: -.02em; }
+.auth-sub { margin: 0 0 22px; color: var(--muted); }
+.auth-box form { text-align: left; background: var(--surface); border-radius: 20px; padding: 18px 20px 14px; box-shadow: var(--shadow); margin-bottom: 14px; }
+.seg { display: inline-flex; background: #e9e6df; border-radius: 12px; padding: 3px; margin-bottom: 14px; }
+.seg button { border: 0; background: transparent; padding: 8px 16px; border-radius: 9px; font-weight: 600; font-size: 14px; color: var(--muted); }
+.seg button.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.auth-go { width: 100%; justify-content: center; padding: 12px; margin-top: 6px; }
+.auth-msg { min-height: 20px; font-size: 14px; color: var(--danger); margin: 10px 0 0; }
+
 /* ---------------------------------------------------------------- library */
 .lib-head { display: flex; align-items: center; gap: 10px; padding: 22px 32px 6px; }
 .brand { display: flex; align-items: center; gap: 12px; }

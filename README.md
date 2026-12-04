@@ -40,6 +40,27 @@ same address under `/v1`, so the model's Base URL in the app is `https://<spark>
 (same origin: no CORS or https setup needed). One-time setup on the Spark: `sudo tailscale set --operator=$USER`.
 On the iPad: install the Tailscale app and sign in to the same account.
 
+## Hosted beta (Vercel + Supabase)
+
+Served from Vercel, the app runs in **hosted mode**: learners sign in (invite-only), and every answer goes through
+the Inkwell API, which holds the model keys, picks the model, enforces daily limits and records tokens and cost.
+The admin panel is at **`/admin`**.
+
+- `api/auth.js` – sign-up with invite codes, sign-in, token refresh, account info
+- `api/v1/chat/completions.js` – the AI endpoint (OpenAI-compatible; routes to Anthropic or any OpenAI-compatible
+  model chosen in the admin panel, with fallback, prompt caching for Claude, and usage metering)
+- `api/admin.js` – models and encrypted keys, users, invites, settings, usage and cost
+- `supabase/migrations/` – the database (row-level security on; only the API can read it)
+- `web/admin.html` – the admin panel
+
+Setup: create a Supabase project and apply the migration (`npx supabase db push`), import this repo in Vercel,
+and set the variables from `.env.example`. Sign up with an email from `ADMIN_EMAILS` to become the admin, then add a
+model in **Admin → Models** and create invites in **Admin → Invites**.
+
+Local test: `npx supabase start`, put the local keys in `.env.local`, then `npm run dev` (http://localhost:3080).
+
+The same app on GitHub Pages or the DGX Spark keeps working in self-hosted mode (models set up on the device).
+
 ## Publish a release
 
 Publishing a GitHub Release deploys that version to GitHub Pages and attaches a zip of the app to the release:

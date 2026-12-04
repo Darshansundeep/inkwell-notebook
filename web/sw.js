@@ -5,7 +5,7 @@ const CACHE = 'inkwell-' + VERSION;
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'icon.png', 'css/app.css',
   'js/main.js', 'js/util.js', 'js/store.js', 'js/ink.js', 'js/editor.js', 'js/handwriting.js',
-  'js/diagram.js', 'js/ai.js', 'js/providers.js', 'js/version.js', 'js/profile.js', 'js/learnlog.js',
+  'js/diagram.js', 'js/ai.js', 'js/providers.js', 'js/version.js', 'js/profile.js', 'js/learnlog.js', 'js/account.js',
   'fonts/felix.json', 'fonts/elfin.json', 'fonts/allure.json', 'fonts/school.json', 'fonts/slanted.json',
   'fonts/rounded.json', 'fonts/cursive.json', 'fonts/engineer.json',
 ];
@@ -25,7 +25,7 @@ self.addEventListener('message', e => { if (e.data === 'skipWaiting') self.skipW
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return; // model API calls go straight out
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return; // API and model calls go straight out
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const hit = await cache.match(e.request, { ignoreSearch: true });

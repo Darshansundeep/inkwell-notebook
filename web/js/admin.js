@@ -1,0 +1,248 @@
+// Inkwell admin panel: models and keys, users and quotas, invites, settings, usage and cost.
+import { $, $$, h, toast, fmtDate } from './util.js';
+import { account } from './account.js';
+
+const money = v => `$${(+v || 0).toFixed(+v && +v < 1 ? 4 : 2)}`;
+const n = v => (+v || 0).toLocaleString();
+
+async function api(action, body) {
+  const token = await account.token();
+  if (!token) { showLogin('Please sign in again.'); throw new Error('signed out'); }
+  const r = await fetch(`/api/admin?action=${action}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined, cache: 'no-store',
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { account.signOut(); showLogin('Please sign in again.'); }
+  if (!r.ok) throw new Error(j.error?.message || `Error ${r.status}`);
+  return j;
+}
+const run = fn => async (...a) => { try { await fn(...a); } catch (e) { if (e.message !== 'signed out') toast(e.message, 6000); } };
+
+// ---------------------------------------------------------------- sign in
+
+function showLogin(msg) {
+  $('#a-main').classList.add('hidden');
+  $('#a-login').classList.remove('hidden');
+  $('#a-msg').textContent = msg || '';
+}
+$('#a-login-form').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await account.login($('#a-email').value.trim(), $('#a-pass').value);
+    const me = await account.me();
+    if (me?.role !== 'admin') { account.signOut(); throw new Error('This account is not an admin.'); }
+    $('#a-pass').value = '';
+    start();
+  } catch (err) { $('#a-msg').textContent = err.message; }
+};
+$('#a-signout').onclick = () => { account.signOut(); showLogin(); };
+
+// ---------------------------------------------------------------- tabs
+
+const TABS = { overview, models, users, invites, settingsTab };
+let tab = 'overview';
+$$('#a-tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+function render() {
+  $$('#a-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $('#a-body').replaceChildren(h('p', { class: 'lead' }, 'Loading…'));
+  run(TABS[tab === 'settings' ? 'settingsTab' : tab])();
+}
+
+function tile(label, value, sub) { return h('div', { class: 'tile' }, h('span', {}, label), h('b', {}, value), sub ? h('small', {}, sub) : null); }
+
+function barChart(days) {
+  const NS = 'http://www.w3.org/2000/svg', W = 900, H = 200, pad = 28, max = Math.max(4, ...days.map(d => d.answers));
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'chart');
+  const el = (t, a, text) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (text != null) e.textContent = text; svg.append(e); return e; };
+  for (const v of [0, Math.round(max / 2), max]) { const y = H - 22 - (v / max) * (H - 22 - pad); el('line', { x1: pad, x2: W, y1: y, y2: y, class: 'grid' }); el('text', { x: pad - 6, y: y + 4, 'text-anchor': 'end', class: 'axis' }, v); }
+  const band = (W - pad) / days.length, bw = Math.min(24, band * 0.6);
+  days.forEach((d, i) => {
+    const bh = (d.answers / max) * (H - 22 - pad), x = pad + band * i + (band - bw) / 2, y = H - 22 - bh;
+    if (bh > 0) { const r = Math.min(4, bh); el('path', { class: 'bar', d: `M${x},${y + bh} V${y + r} Q${x},${y} ${x + r},${y} H${x + bw - r} Q${x + bw},${y} ${x + bw},${y + r} V${y + bh} Z` }); }
+    const hit = el('rect', { x: pad + band * i, y: pad, width: band, height: H - 22 - pad, class: 'hit' });
+    el('title', {}, `${d.day}: ${d.answers} answers, ${money(d.cost)}`); hit.append(svg.lastChild);
+    if (i % 2 === days.length % 2 || i === days.length - 1) el('text', { x: pad + band * i + band / 2, y: H - 6, 'text-anchor': 'middle', class: 'axis' }, d.day.slice(5));
+  });
+  return svg;
+}
+
+// ---------------------------------------------------------------- overview
+
+async function overview() {
+  const o = await api('overview');
+  $('#a-body').replaceChildren(
+    h('h2', {}, 'Overview'), h('p', { class: 'lead' }, 'Answers and model cost. Days are in UTC.'),
+    h('div', { class: 'dash-tiles' },
+      tile('Learners', n(o.users), `${n(o.activeToday)} active today`),
+      tile('Answers today', n(o.answersToday), `${money(o.costToday)} model cost`),
+      tile('Last 30 days', n(o.answers30), `${money(o.cost30)} · ${money(o.avgCost)} per answer`),
+      tile('Failed answers', n(o.failed30), 'last 30 days')),
+    h('div', { class: 'card' }, h('h3', {}, 'Answers per day, last 14 days'), barChart(o.days)),
+    h('div', { class: 'card' }, h('h3', {}, 'By model, last 30 days'),
+      o.byModel.length ? h('table', { class: 'a-table' }, h('tr', {}, ...['Model', 'Answers', 'Input tokens', 'Output tokens', 'Cost'].map(t => h('th', {}, t))),
+        ...o.byModel.map(m => h('tr', {}, h('td', {}, m.model), h('td', { class: 'num' }, n(m.answers)), h('td', { class: 'num' }, n(m.input)), h('td', { class: 'num' }, n(m.output)), h('td', { class: 'num' }, money(m.cost)))))
+        : h('p', { class: 'hint' }, 'No answers yet.')));
+}
+
+// ---------------------------------------------------------------- models
+
+const PRESETS = {
+  Anthropic: { name: 'Claude', type: 'anthropic', base_url: 'https://api.anthropic.com', model: '' },
+  OpenAI: { name: 'OpenAI', type: 'openai', base_url: 'https://api.openai.com/v1', model: '' },
+  OpenRouter: { name: 'OpenRouter', type: 'openai', base_url: 'https://openrouter.ai/api/v1', model: '' },
+  'Own vLLM': { name: 'DGX Spark (vLLM)', type: 'openai', base_url: 'https://', model: '' },
+};
+
+async function models() {
+  const list = await api('providers');
+  $('#a-body').replaceChildren(
+    h('h2', {}, 'Models'),
+    h('p', { class: 'lead' }, 'Learners use the first active model (lowest priority number). If it fails, the next one is tried. Handwriting needs a vision model. API keys are encrypted and never shown again.'),
+    h('div', { class: 'a-row' }, h('button', { class: 'btn primary', onclick: () => editModel() }, 'Add model')),
+    list.length ? h('table', { class: 'a-table' },
+      h('tr', {}, ...['Priority', 'Name', 'Model', 'Status', 'Vision', 'Key', 'Price (in / out per 1M)', ''].map(t => h('th', {}, t))),
+      ...list.map(p => {
+        const result = h('span', { class: 'hint' });
+        return h('tr', {},
+          h('td', { class: 'num' }, String(p.priority)),
+          h('td', {}, h('b', {}, p.name), h('div', { class: 'hint' }, `${p.type === 'anthropic' ? 'Anthropic' : 'OpenAI-compatible'} · ${p.base_url}`)),
+          h('td', {}, h('code', { class: 'code' }, p.model)),
+          h('td', {}, h('span', { class: 'pill-status ' + (p.active ? 'on' : 'off') }, p.active ? 'Active' : 'Off')),
+          h('td', {}, p.vision ? 'Yes' : 'No'),
+          h('td', {}, p.has_key ? h('span', { class: 'pill-status on' }, 'Saved') : h('span', { class: 'pill-status off' }, 'None')),
+          h('td', { class: 'num' }, `$${p.price_in} / $${p.price_out}`),
+          h('td', {}, h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'nowrap' } },
+            h('button', { class: 'btn sm', onclick: run(async e => { e.currentTarget.disabled = true; result.textContent = 'testing…'; const r = await api('provider_test', { id: p.id }); result.textContent = r.ok ? `works · ${(r.ms / 1000).toFixed(1)} s` : `failed (${r.status})`; if (!r.ok) toast(r.detail, 8000); }) }, 'Test'),
+            h('button', { class: 'btn sm', onclick: () => editModel(p) }, 'Edit'),
+            h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete "${p.name}"?`)) return; await api('provider_delete', { id: p.id }); render(); }) }, 'Delete')),
+            result));
+      }))
+      : h('div', { class: 'a-empty' }, 'No models yet. Add your Claude (Anthropic) key, or your own vLLM server, to let learners ask questions.'));
+}
+
+function editModel(p) {
+  const dlg = $('#a-dlg'), isNew = !p;
+  p = p || { name: '', type: 'anthropic', base_url: 'https://api.anthropic.com', model: '', vision: true, active: true, priority: 10, price_in: 0, price_out: 0, extra: null };
+  const f = {};
+  const field = (label, el) => h('label', { class: 'field' }, label, el);
+  f.name = h('input', { value: p.name, required: true });
+  f.type = h('select', {}, h('option', { value: 'anthropic', selected: p.type === 'anthropic' }, 'Anthropic'), h('option', { value: 'openai', selected: p.type === 'openai' }, 'OpenAI-compatible (OpenAI, vLLM, Ollama, OpenRouter…)'));
+  f.base_url = h('input', { value: p.base_url, required: true, autocapitalize: 'off', spellcheck: 'false' });
+  f.model = h('input', { value: p.model, required: true, autocapitalize: 'off', spellcheck: 'false', placeholder: 'exact model name' });
+  f.api_key = h('input', { type: 'password', autocomplete: 'off', placeholder: p.has_key ? '•••••• saved (type to replace)' : 'paste the API key' });
+  f.priority = h('input', { type: 'number', value: p.priority, min: 0 });
+  f.price_in = h('input', { type: 'number', value: p.price_in, step: '0.01', min: 0 });
+  f.price_out = h('input', { type: 'number', value: p.price_out, step: '0.01', min: 0 });
+  f.vision = h('input', { type: 'checkbox', checked: p.vision });
+  f.active = h('input', { type: 'checkbox', checked: p.active });
+  f.extra = h('input', { value: p.extra ? JSON.stringify(p.extra) : '', placeholder: '{"top_p": 0.9}', autocapitalize: 'off', spellcheck: 'false' });
+  const form = h('form', { method: 'dialog' },
+    h('h3', {}, isNew ? 'Add model' : 'Edit model'),
+    isNew ? h('div', { class: 'preset-row' }, ...Object.entries(PRESETS).map(([k, v]) => h('button', { type: 'button', class: 'chip', onclick: () => { for (const key in v) if (f[key]) f[key].value = v[key]; } }, k))) : null,
+    h('div', { class: 'grid2' }, field('Name', f.name), field('API type', f.type)),
+    field('Base URL', f.base_url), field('Model name', f.model), field('API key', f.api_key),
+    h('div', { class: 'grid2' }, field('Priority (lower first)', f.priority), field('Extra request JSON (optional)', f.extra)),
+    h('div', { class: 'grid2' }, field('Price per 1M input tokens (USD)', f.price_in), field('Price per 1M output tokens (USD)', f.price_out)),
+    h('p', { class: 'hint' }, "Prices are only used to show costs. Copy them from your provider's pricing page."),
+    h('label', { class: 'check' }, f.vision, 'Vision model (can read handwriting, needed for Start)'),
+    h('label', { class: 'check' }, f.active, 'Active (learners can use it)'),
+    h('div', { class: 'ask-foot' }, h('div', { class: 'spacer' }), h('button', { type: 'button', class: 'btn ghost', onclick: () => dlg.close() }, 'Cancel'), h('button', { type: 'submit', class: 'btn primary' }, 'Save')));
+  form.onsubmit = run(async e => {
+    e.preventDefault();
+    await api('provider_save', {
+      id: p.id, name: f.name.value.trim(), type: f.type.value, base_url: f.base_url.value.trim(), model: f.model.value.trim(),
+      api_key: f.api_key.value.trim(), priority: +f.priority.value, price_in: +f.price_in.value, price_out: +f.price_out.value,
+      vision: f.vision.checked, active: f.active.checked, extra: f.extra.value.trim(),
+    });
+    dlg.close(); toast('Saved.'); render();
+  });
+  dlg.replaceChildren(form);
+  dlg.showModal();
+}
+
+// ---------------------------------------------------------------- users
+
+async function users() {
+  const list = await api('users');
+  $('#a-body').replaceChildren(
+    h('h2', {}, 'Users'), h('p', { class: 'lead' }, `${list.length} account${list.length === 1 ? '' : 's'}. Leave the daily limit empty to use the default from Settings.`),
+    h('table', { class: 'a-table' },
+      h('tr', {}, ...['Email', 'Role', 'Status', 'Daily limit', 'Today', '30 days', 'Cost (30 d)', 'Joined', ''].map(t => h('th', {}, t))),
+      ...list.map(u => {
+        const quota = h('input', { type: 'number', min: 0, value: u.daily_quota ?? '', placeholder: 'default' });
+        quota.onchange = run(async () => { await api('user_update', { id: u.id, daily_quota: quota.value }); toast('Daily limit saved.'); });
+        const role = h('select', {}, h('option', { value: 'user', selected: u.role === 'user' }, 'Learner'), h('option', { value: 'admin', selected: u.role === 'admin' }, 'Admin'));
+        role.onchange = run(async () => { await api('user_update', { id: u.id, role: role.value }); toast('Role saved.'); });
+        return h('tr', {},
+          h('td', {}, u.email, u.invite_code ? h('div', { class: 'hint' }, `invite ${u.invite_code}`) : null),
+          h('td', {}, role),
+          h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => { await api('user_update', { id: u.id, status: u.status === 'blocked' ? 'active' : 'blocked' }); render(); }) },
+            u.status === 'blocked' ? 'Paused · resume' : 'Active · pause')),
+          h('td', {}, quota),
+          h('td', { class: 'num' }, n(u.answers_today)), h('td', { class: 'num' }, n(u.answers_30)), h('td', { class: 'num' }, money(u.cost_30)),
+          h('td', {}, fmtDate(new Date(u.created_at).getTime())),
+          h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => {
+            const pw = prompt(`New password for ${u.email} (at least 8 characters)`);
+            if (!pw) return; await api('set_password', { id: u.id, password: pw }); toast('Password changed. Share it with the user privately.', 6000);
+          }) }, 'Reset password')));
+      })));
+}
+
+// ---------------------------------------------------------------- invites
+
+async function invites() {
+  const list = await api('invites');
+  const note = h('input', { placeholder: 'Who is it for? e.g. Sharma family' }), uses = h('input', { type: 'number', value: 1, min: 1 }), days = h('input', { type: 'number', value: 14, min: 0 });
+  const create = run(async () => {
+    const inv = await api('invite_create', { note: note.value, max_uses: +uses.value, expires_days: +days.value });
+    const text = `You're invited to try Inkwell! Open ${location.origin} and create an account with invite code ${inv.code}`;
+    try { await navigator.clipboard.writeText(text); toast(`Invite ${inv.code} created and copied to the clipboard.`, 5000); } catch { toast(`Invite ${inv.code} created.`, 5000); }
+    render();
+  });
+  $('#a-body').replaceChildren(
+    h('h2', {}, 'Invites'), h('p', { class: 'lead' }, 'During the beta, people need an invite code to create an account (unless you open sign-up in Settings).'),
+    h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('label', { class: 'field' }, 'Note', note), h('div', { class: 'grid2' }, h('label', { class: 'field' }, 'Uses', uses), h('label', { class: 'field' }, 'Expires after (days, 0 = never)', days))),
+      h('button', { class: 'btn primary', onclick: create }, 'Create invite and copy message')),
+    list.length ? h('table', { class: 'a-table' }, h('tr', {}, ...['Code', 'Note', 'Used', 'Expires', 'Created', ''].map(t => h('th', {}, t))),
+      ...list.map(i => {
+        const expired = i.expires_at && new Date(i.expires_at) < new Date(), full = i.uses >= i.max_uses;
+        return h('tr', {},
+          h('td', {}, h('code', { class: 'code' }, i.code)), h('td', {}, i.note || '–'),
+          h('td', {}, h('span', { class: 'pill-status ' + (full || expired ? 'off' : 'on') }, `${i.uses} / ${i.max_uses}`)),
+          h('td', {}, i.expires_at ? (expired ? 'expired' : fmtDate(new Date(i.expires_at).getTime())) : 'never'),
+          h('td', {}, fmtDate(new Date(i.created_at).getTime())),
+          h('td', {}, h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete invite ${i.code}?`)) return; await api('invite_delete', { code: i.code }); render(); }) }, 'Delete')));
+      })) : h('div', { class: 'a-empty' }, 'No invites yet.'));
+}
+
+// ---------------------------------------------------------------- settings
+
+async function settingsTab() {
+  const s = await api('settings');
+  const quota = h('input', { type: 'number', min: 0, value: s.default_daily_quota ?? 15 });
+  const open = h('input', { type: 'checkbox', checked: !!s.signup_open });
+  $('#a-body').replaceChildren(
+    h('h2', {}, 'Settings'),
+    h('div', { class: 'card' },
+      h('label', { class: 'field' }, 'Default daily answers per learner', quota),
+      h('p', { class: 'hint' }, 'Each Start, Submit or hint counts as one answer. Days reset at midnight UTC.'),
+      h('label', { class: 'check' }, open, 'Open sign-up (anyone can create an account without an invite)'),
+      h('button', { class: 'btn primary', onclick: run(async () => { await api('settings_save', { default_daily_quota: +quota.value, signup_open: open.checked }); toast('Settings saved.'); }) }, 'Save')));
+}
+
+// ---------------------------------------------------------------- start
+
+async function start() {
+  $('#a-login').classList.add('hidden');
+  $('#a-main').classList.remove('hidden');
+  render();
+}
+(async () => {
+  await account.detect();
+  if (!account.hosted) { showLogin(); $('#a-msg').textContent = 'The admin panel only works on the hosted Inkwell site.'; return; }
+  const me = account.signedIn ? await account.me() : null;
+  if (me?.role === 'admin') start(); else showLogin();
+})();

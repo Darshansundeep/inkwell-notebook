@@ -18,6 +18,24 @@
 </head>
 <body>
 
+<!-- ============================================================ sign in (hosted beta) -->
+<section id="auth" class="view hidden">
+  <div class="auth-box">
+    <svg viewBox="0 0 32 32" class="logo auth-logo"><rect x="6" y="3" width="20" height="26" rx="3" class="logo-page"/><path d="M10 11h12M10 16h12M10 21h8" class="logo-lines"/><path d="M19 24l8-10 2 1.6-8 10-3 1z" class="logo-pen"/></svg>
+    <h1>Inkwell</h1>
+    <p class="auth-sub">The notebook that teaches</p>
+    <div class="seg" id="auth-seg"><button type="button" data-mode="login" class="active">Sign in</button><button type="button" data-mode="signup">Create account</button></div>
+    <form id="auth-form" autocomplete="on">
+      <label class="field">Email <input id="au-email" type="email" autocomplete="email" required></label>
+      <label class="field">Password <input id="au-pass" type="password" autocomplete="current-password" required minlength="8"></label>
+      <label class="field hidden" id="au-code-wrap">Invite code <input id="au-code" autocapitalize="characters" autocomplete="off" placeholder="from your invitation"></label>
+      <button class="btn primary auth-go" type="submit" id="au-go">Sign in</button>
+      <p class="auth-msg" id="au-msg"></p>
+    </form>
+    <p class="hint">Inkwell is in a private beta. Ask the Inkwell team for an invite code.</p>
+  </div>
+</section>
+
 <!-- ============================================================ library -->
 <section id="library" class="view hidden">
   <header class="lib-head">
@@ -202,10 +220,16 @@
   <div id="mem-list" class="mem-list"></div>
   <div class="ask-foot"><input id="mem-new" class="mem-input" placeholder="Add something, e.g. Loves football examples"><button class="btn" id="mem-add">Add</button><button class="btn ghost danger" id="mem-clear">Forget all</button></div>
 
+  <div id="acct-section" class="hidden">
+    <h4>Account</h4>
+    <div class="prov"><div class="info"><b id="acct-email"></b><small id="acct-usage"></small></div><button class="btn" id="acct-signout">Sign out</button></div>
+  </div>
+  <div id="models-section">
   <h4>AI models</h4>
   <p class="hint">The app talks to your models directly from this iPad. Any OpenAI-compatible endpoint works (vLLM on your DGX Spark, Ollama, LM Studio, llama.cpp, OpenAI, OpenRouter, Groq…), plus Anthropic. Endpoints must be <b>https://</b> when the app is installed from GitHub Pages. Keys are stored only on this device.</p>
   <div id="prov-list" class="prov-list"></div>
   <button class="btn" id="prov-add">Add model</button>
+  </div>
 
   <h4>Magic writing</h4>
   <div class="field">Handwriting style</div>

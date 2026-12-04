@@ -1,0 +1,121 @@
+// /api/admin?action=... — everything the admin panel does. Admin accounts only.
+import crypto from 'node:crypto';
+import { handle, json, currentUser, db, rpc, readJSON, encrypt, decrypt, authApi, getSettings, startOfTodayUTC, HttpError, q } from './_lib.js';
+
+const DAY = 864e5;
+const PROVIDER_FIELDS = ['name', 'type', 'base_url', 'model', 'vision', 'active', 'priority', 'price_in', 'price_out', 'extra'];
+const publicProvider = p => ({ ...Object.fromEntries(PROVIDER_FIELDS.map(k => [k, p[k]])), id: p.id, has_key: !!p.api_key_enc, created_at: p.created_at });
+
+export const GET = handle(async request => {
+  await currentUser(request, { admin: true });
+  const action = new URL(request.url).searchParams.get('action');
+
+  if (action === 'overview') {
+    const since30 = new Date(Date.now() - 30 * DAY).toISOString(), since14 = new Date(Date.now() - 13 * DAY);
+    since14.setUTCHours(0, 0, 0, 0);
+    const [users, rows, settings] = await Promise.all([
+      db('profiles?select=id,status,created_at'),
+      db(`usage?at=gte.${q(since30)}&select=at,model,input_tokens,output_tokens,cost_usd,ok,user_id&order=at.desc&limit=50000`),
+      getSettings(),
+    ]);
+    const today = startOfTodayUTC(), ok = rows.filter(r => r.ok);
+    const sum = (list, k) => list.reduce((a, r) => a + (+r[k] || 0), 0);
+    const days = [];
+    for (let t = since14.getTime(); t <= Date.now(); t += DAY) {
+      const key = new Date(t).toISOString().slice(0, 10), list = ok.filter(r => r.at.slice(0, 10) === key);
+      days.push({ day: key, answers: list.length, cost: sum(list, 'cost_usd') });
+    }
+    const byModel = {};
+    for (const r of ok) { const m = (byModel[r.model] ||= { model: r.model, answers: 0, input: 0, output: 0, cost: 0 }); m.answers++; m.input += r.input_tokens; m.output += r.output_tokens; m.cost += +r.cost_usd; }
+    const todayRows = ok.filter(r => r.at >= today);
+    return json({
+      users: users.length, activeToday: new Set(todayRows.map(r => r.user_id)).size,
+      answersToday: todayRows.length, costToday: sum(todayRows, 'cost_usd'),
+      answers30: ok.length, cost30: sum(ok, 'cost_usd'), failed30: rows.length - ok.length,
+      avgCost: ok.length ? sum(ok, 'cost_usd') / ok.length : 0,
+      days, byModel: Object.values(byModel).sort((a, b) => b.answers - a.answers), settings,
+    });
+  }
+  if (action === 'users') {
+    const since30 = new Date(Date.now() - 30 * DAY).toISOString();
+    const [users, usage30, today] = await Promise.all([
+      db('profiles?select=*&order=created_at.desc'),
+      rpc('usage_by_user', { p_since: since30 }),
+      rpc('usage_by_user', { p_since: startOfTodayUTC() }),
+    ]);
+    const u30 = new Map(usage30.map(r => [r.user_id, r])), ut = new Map(today.map(r => [r.user_id, r]));
+    return json(users.map(u => ({ ...u, answers_today: +(ut.get(u.id)?.answers || 0), answers_30: +(u30.get(u.id)?.answers || 0), cost_30: +(u30.get(u.id)?.cost_usd || 0) })));
+  }
+  if (action === 'invites') return json(await db('invites?select=*&order=created_at.desc'));
+  if (action === 'providers') return json((await db('providers?select=*&order=priority.asc,created_at.asc')).map(publicProvider));
+  if (action === 'settings') return json(await getSettings());
+  throw new HttpError(404, 'Unknown action.');
+});
+
+export const POST = handle(async request => {
+  const { profile: me } = await currentUser(request, { admin: true });
+  const action = new URL(request.url).searchParams.get('action');
+  const b = await readJSON(request);
+
+  if (action === 'user_update') {
+    if (!b.id) throw new HttpError(400, 'Missing user.');
+    if (b.id === me.id && (b.role === 'user' || b.status === 'blocked')) throw new HttpError(400, "You can't remove your own admin access.");
+    const patch = {};
+    if (['user', 'admin'].includes(b.role)) patch.role = b.role;
+    if (['active', 'blocked'].includes(b.status)) patch.status = b.status;
+    if ('daily_quota' in b) patch.daily_quota = b.daily_quota === '' || b.daily_quota == null ? null : Math.max(0, Math.round(+b.daily_quota));
+    await db(`profiles?id=eq.${q(b.id)}`, { method: 'PATCH', body: patch });
+    return json({ ok: true });
+  }
+  if (action === 'set_password') {
+    if (!b.id || String(b.password || '').length < 8) throw new HttpError(400, 'Use a password of at least 8 characters.');
+    await authApi(`admin/users/${q(b.id)}`, { method: 'PUT', admin: true, body: { password: String(b.password) } });
+    return json({ ok: true });
+  }
+  if (action === 'invite_create') {
+    const code = (String(b.code || '').trim() || crypto.randomBytes(4).toString('hex')).toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    const days = +b.expires_days || 0;
+    const [row] = await db('invites', { method: 'POST', prefer: 'return=representation', body: {
+      code, note: String(b.note || '').slice(0, 120), max_uses: Math.max(1, Math.min(1000, +b.max_uses || 1)),
+      expires_at: days ? new Date(Date.now() + days * DAY).toISOString() : null,
+    } });
+    return json(row);
+  }
+  if (action === 'invite_delete') { await db(`invites?code=eq.${q(b.code)}`, { method: 'DELETE' }); return json({ ok: true }); }
+
+  if (action === 'provider_save') {
+    const row = {};
+    for (const k of PROVIDER_FIELDS) if (k in b) row[k] = b[k];
+    if ('type' in row && !['openai', 'anthropic'].includes(row.type)) throw new HttpError(400, 'Type must be openai or anthropic.');
+    for (const k of ['priority', 'price_in', 'price_out']) if (k in row) row[k] = +row[k] || 0;
+    if (typeof row.extra === 'string') { try { row.extra = row.extra.trim() ? JSON.parse(row.extra) : null; } catch { throw new HttpError(400, 'Extra JSON is not valid.'); } }
+    if (b.api_key === null) row.api_key_enc = null;               // remove the key
+    else if (b.api_key) row.api_key_enc = encrypt(String(b.api_key).trim()); // new key; empty keeps the old one
+    if (b.id) {
+      await db(`providers?id=eq.${q(b.id)}`, { method: 'PATCH', body: row });
+      return json({ ok: true, id: b.id });
+    }
+    for (const k of ['name', 'type', 'base_url', 'model']) if (!row[k]) throw new HttpError(400, `Missing ${k.replace('_', ' ')}.`);
+    const [created] = await db('providers', { method: 'POST', prefer: 'return=representation', body: row });
+    return json({ ok: true, id: created.id });
+  }
+  if (action === 'provider_delete') { await db(`providers?id=eq.${q(b.id)}`, { method: 'DELETE' }); return json({ ok: true }); }
+  if (action === 'provider_test') {
+    const [p] = await db(`providers?id=eq.${q(b.id)}&select=*`);
+    if (!p) throw new HttpError(404, 'Unknown model.');
+    const key = decrypt(p.api_key_enc), t0 = Date.now();
+    const res = p.type === 'anthropic'
+      ? await fetch(p.base_url.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: p.model, max_tokens: 20, messages: [{ role: 'user', content: 'Say: ready' }] }) })
+      : await fetch(p.base_url.replace(/\/+$/, '') + '/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model: p.model, max_tokens: 20, messages: [{ role: 'user', content: 'Say: ready' }] }) });
+    const text = await res.text();
+    return json({ ok: res.ok, ms: Date.now() - t0, status: res.status, detail: res.ok ? 'Model answered.' : text.slice(0, 300) });
+  }
+  if (action === 'settings_save') {
+    for (const [key, value] of Object.entries(b)) {
+      if (!['default_daily_quota', 'signup_open'].includes(key)) continue;
+      await db('settings', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, value: key === 'signup_open' ? !!value : Math.max(0, Math.round(+value || 0)) } });
+    }
+    return json({ ok: true });
+  }
+  throw new HttpError(404, 'Unknown action.');
+});
