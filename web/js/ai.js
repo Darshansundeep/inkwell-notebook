@@ -35,11 +35,14 @@ export class MagicWriter {
     };
     // Where to start writing: below the selection, or below everything on the page.
     const bottom = anchorY ?? ed.contentBottom();
+    // On phones a whole page is shown very small, so write at double size.
+    s.k = ed.W && ed.W < 600 && !s.g.practice ? 2 : 1;
+    if (s.k > 1) s.g = { ...s.g, step: s.g.step * s.k, xh: s.g.xh * s.k, hxh: s.g.hxh * s.k };
     s.y = bottom ? snap(s, bottom + s.g.step * 0.9) : s.g.top;
     if (s.y > BOTTOM - s.g.step * 3) this.newPage(s);
 
     this.app.aiStatus('Thinking…');
-    if (question && settings.get('writeQuestion')) this.layoutText(s, 'Q: ' + question, { xh: s.g.practice ? 30 : 17, color: board ? '#a9b5ad' : '#8a857b', size: 2.1 });
+    if (question && settings.get('writeQuestion')) this.layoutText(s, 'Q: ' + question, { xh: s.g.practice ? 30 : 17 * s.k, color: board ? '#a9b5ad' : '#8a857b', size: 2.1 });
     this.loop();
 
     const provider = this.app.currentProvider();
@@ -67,6 +70,7 @@ export class MagicWriter {
 
   enqueue(s, pts, { color = s.color, size = 2.7, page } = {}) {
     if (pts.length < 2) return;
+    size *= s.k || 1;
     let len = 0;
     const cum = [0];
     for (let i = 2; i < pts.length; i += 2) { len += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]); cum.push(len); }
@@ -80,7 +84,7 @@ export class MagicWriter {
     lines.forEach((l, i) => {
       if (s.y > BOTTOM) this.newPage(s);
       if (bullet && i === 0) {
-        const bx = MARGIN_X + indent - 26, by = s.y - xh * 0.55;
+        const bx = MARGIN_X + indent - 26 * s.k, by = s.y - xh * 0.55;
         const dot = [];
         for (let a = 0; a <= 7; a++) dot.push(bx + Math.cos(a) * 3.2, by + Math.sin(a) * 3.2);
         this.enqueue(s, dot, { color, size: 3.4 });
@@ -110,7 +114,7 @@ export class MagicWriter {
       for (let i = 0; i <= 12; i++) ul.push(MARGIN_X - 6 + (w * i) / 12, uy + Math.sin(i / 12 * Math.PI) * rand(-2, 2) + rand(-0.4, 0.4));
       this.enqueue(s, ul, { size: 2.6, color: hc });
     } else if (type === 'bullet' || type === 'list' || type === 'step') {
-      this.layoutText(s, text, { indent: 46, bullet: true });
+      this.layoutText(s, text, { indent: 46 * s.k, bullet: true });
     } else {
       this.layoutText(s, text, {});
     }
@@ -119,17 +123,18 @@ export class MagicWriter {
   layoutDiagram(s, part) {
     const avail = RIGHT - MARGIN_X;
     let d;
-    try { d = layoutDiagram(s.hand, part, avail); } catch (e) { console.warn('diagram failed', e, part); }
+    try { d = layoutDiagram(s.hand, part, avail / s.k); } catch (e) { console.warn('diagram failed', e, part); }
     if (!d) return;
     const lift = s.g.practice ? 100 : s.g.step - 26;
     let top = s.y - lift;
-    if (top + d.h > BOTTOM && top > s.g.top + s.g.step) { this.newPage(s); top = s.g.top - lift; }
+    const dh = d.h * s.k;
+    if (top + dh > BOTTOM && top > s.g.top + s.g.step) { this.newPage(s); top = s.g.top - lift; }
     for (const op of d.ops) {
       const pts = op.pts;
-      for (let i = 0; i < pts.length; i += 2) { pts[i] += MARGIN_X; pts[i + 1] += top; }
+      for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * s.k + MARGIN_X; pts[i + 1] = pts[i + 1] * s.k + top; }
       this.enqueue(s, pts, { size: (op.text ? 2.4 : 3) * Math.max(0.75, op.k) });
     }
-    s.y = snap(s, top + d.h + s.g.step * 0.6);
+    s.y = snap(s, top + dh + s.g.step * 0.6);
   }
 
   // ---------------------------------------------------------------- animation

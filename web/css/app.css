@@ -198,3 +198,8 @@ dialog h4 { margin: 22px 0 6px; font-size: 13px; text-transform: uppercase; lett
 .style-row input { width: 18px; height: 18px; margin: 0; }
 .tpl-row { flex-wrap: wrap; }
 .tpl { min-width: 54px; }
+@media (max-width: 520px) {
+  .ai-status { max-width: calc(100vw - 16px); font-size: 13px; }
+  .feedback > span { display: none; }
+  .feedback .chip { padding: 5px 9px; font-size: 13px; }
+}

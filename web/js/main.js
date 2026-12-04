@@ -23,9 +23,10 @@ const app = {
 const editor = new Editor($('#stage'), {
   onChange: page => { app.queueSave(page); },
   onSelection: box => showSelMenu(box),
+  onPen: () => renderFingerBtn(),
   onView: () => { if (editor.sel && !editor.action && !editor.pointers.size) showSelMenu(editor.selClientBox()); },
 });
-editor.penOnly = settings.get('penOnly');
+editor.fingerMode = settings.get('fingerMode') || 'auto';
 const writer = new MagicWriter(editor, app);
 
 app.toast = toast;
@@ -365,7 +366,7 @@ function setAttachment(att) {
   attachment = att;
   $('#ask-att').classList.toggle('hidden', !att);
   if (att) $('#ask-att img').src = att.image;
-  $('#ask-q').placeholder = att ? 'What should I explain about this? (Leave empty to just read and answer it)' : 'What do you want to learn? Type, dictate, or write here with Apple Pencil';
+  $('#ask-q').placeholder = att ? 'What should I explain about this? (Leave empty to just read and answer it)' : 'What do you want to learn? Type, dictate, or write here';
 }
 $('#ask-att-x').onclick = () => setAttachment(null);
 
@@ -458,7 +459,7 @@ function openSettings() {
   $('#set-speed').value = settings.get('speed');
   $('#set-writeq').checked = settings.get('writeQuestion');
   $('#set-narrate').checked = settings.get('narrate');
-  $('#set-penonly').checked = settings.get('penOnly');
+  $('#set-finger').value = editor.fingerMode;
   $('#app-version').textContent = APP_VERSION;
   const drawColors = () => $('#set-colors').replaceChildren(...COLORS.slice(0, 7).map(c => swatch(c, c === settings.get('aiColor'), () => { settings.set('aiColor', c); drawColors(); })));
   drawColors();
@@ -473,7 +474,7 @@ $('#set-font').onchange = e => settings.set('font', e.target.value);
 $('#set-speed').onchange = e => settings.set('speed', e.target.value);
 $('#set-writeq').onchange = e => settings.set('writeQuestion', e.target.checked);
 $('#set-narrate').onchange = e => settings.set('narrate', e.target.checked);
-$('#set-penonly').onchange = e => { settings.set('penOnly', e.target.checked); editor.penOnly = e.target.checked; if (!e.target.checked) editor.penSeen = false; };
+$('#set-finger').onchange = e => setFingerMode(e.target.value);
 $('#check-update').onclick = e => { e.preventDefault(); checkForUpdate(true); };
 
 function renderProviders() {
@@ -573,6 +574,32 @@ if ('serviceWorker' in navigator && window.isSecureContext && APP_VERSION !== 'd
     location.reload();
   });
 }
+
+// ---------------------------------------------------------------- finger mode
+
+const FINGER_ICONS = {
+  draw: '<svg viewBox="0 0 24 24"><path d="M9 11V5a1.5 1.5 0 013 0v6"/><path d="M12 10V9a1.5 1.5 0 013 0v2"/><path d="M15 11a1.5 1.5 0 013 0v3a6 6 0 01-6 6h-1a5 5 0 01-4-2l-3-4a1.5 1.5 0 012.4-1.8L8 13"/><path d="M3 21l3-2" stroke-dasharray="1.5 2"/></svg>',
+  scroll: '<svg viewBox="0 0 24 24"><path d="M12 3v18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3"/></svg>',
+};
+function fingersDraw() { return editor.fingerMode === 'draw' || (editor.fingerMode === 'auto' && !editor.penSeen); }
+function renderFingerBtn() {
+  const draw = fingersDraw();
+  const b = $('#finger-btn');
+  b.innerHTML = draw ? FINGER_ICONS.draw : FINGER_ICONS.scroll;
+  b.title = draw ? 'Fingers draw (tap to make fingers scroll)' : 'Fingers scroll (tap to let fingers draw)';
+  b.classList.toggle('active', draw && editor.fingerMode === 'draw');
+}
+function setFingerMode(mode) {
+  editor.fingerMode = mode;
+  settings.set('fingerMode', mode);
+  renderFingerBtn();
+}
+$('#finger-btn').onclick = () => {
+  const mode = fingersDraw() ? 'scroll' : 'draw';
+  setFingerMode(mode);
+  toast(mode === 'draw' ? 'Fingers draw. Use two fingers to scroll and zoom.' : 'Fingers scroll and zoom. Draw with your stylus.');
+};
+renderFingerBtn();
 
 // ---------------------------------------------------------------- learner profile & memories
 

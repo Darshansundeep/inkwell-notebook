@@ -37,7 +37,7 @@ export function toast(msg, ms = 3200) {
 
 const SKEY = 'inkwell.settings';
 const DEFAULTS = {
-  aiColor: '#1f4fbf', speed: 'normal', font: 'felix', narrate: false, penOnly: false,
+  aiColor: '#1f4fbf', speed: 'normal', font: 'felix', narrate: false, fingerMode: 'auto',
   providerId: '', writeQuestion: true,
 };
 export const settings = {

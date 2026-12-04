@@ -4,11 +4,25 @@ A paper-like colour notebook where an AI teaches by writing on the page in anima
 diagrams by hand, adapted to the learner's age and level. It's an installable web app (PWA): releases are hosted on
 GitHub Pages, you install it once from Safari, and it then runs full-screen and offline like an app.
 
-## Install on the iPad
+## Install
+
+App address: **https://darshansundeep.github.io/inkwell-notebook/**
+
+### iPad / iPhone
 
 1. Open the GitHub Pages address of this repo in **Safari**, e.g. `https://<user>.github.io/<repo>/`.
 2. Tap **Share → Add to Home Screen → Add**.
 3. Open **Inkwell** from the home screen. On first launch it asks who is learning, then for an AI model.
+
+### Android phone or tablet
+
+1. Open the app address in **Chrome**.
+2. Tap **⋮ → Install app** (or **Add to Home screen**).
+3. Open **Inkwell** from the home screen or app drawer.
+
+No stylus? Fingers write (two fingers scroll and zoom). Once a stylus such as the S Pen or Apple Pencil is used,
+fingers switch to scrolling. Change this with the finger button in the toolbar or in **Settings → Pen & touch**.
+On phones the AI writes at double size so it stays readable.
 
 When a new release is published, the app shows **"A new version is ready · Update now"**. You can also check in
 **Settings → About → Check for updates**.

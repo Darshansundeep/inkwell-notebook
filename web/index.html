@@ -43,6 +43,7 @@
     <span class="sep"></span>
     <div class="colors" id="colors"></div>
     <div class="sizes" id="sizes"></div>
+    <button id="finger-btn" class="icon" title="Finger: draw or scroll"></button>
     <span class="sep"></span>
     <button id="undo" class="icon" title="Undo"><svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 010 12h-2" transform="translate(0 -6)"/></svg></button>
     <button id="redo" class="icon" title="Redo"><svg viewBox="0 0 24 24"><path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 000 12h2" transform="translate(0 -6)"/></svg></button>
@@ -59,7 +60,7 @@
   <form id="askbar" class="askbar" autocomplete="off">
     <svg viewBox="0 0 24 24" class="askbar-spark"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>
     <span id="ask-att" class="ask-att hidden"><img alt="Selected ink"><button type="button" id="ask-att-x" title="Remove">×</button></span>
-    <input id="ask-q" enterkeyhint="go" placeholder="What do you want to learn? Type, dictate, or write here with Apple Pencil">
+    <input id="ask-q" enterkeyhint="go" placeholder="What do you want to learn? Type, dictate, or write here">
     <button type="button" id="ask-mic" class="icon mic hidden" title="Speak"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
     <select id="ask-provider" class="ask-model" title="AI model"></select>
     <button type="submit" id="ask-go" class="start-btn">Start</button>
@@ -163,8 +164,14 @@
   <label class="check"><input type="checkbox" id="set-writeq"> Write my question on the page first</label>
   <label class="check"><input type="checkbox" id="set-narrate"> Read answers aloud while writing</label>
 
-  <h4>Pen</h4>
-  <label class="check"><input type="checkbox" id="set-penonly"> Only Apple Pencil draws (fingers always scroll and zoom). Turns on automatically once the Pencil is used.</label>
+  <h4>Pen &amp; touch</h4>
+  <label class="field">Fingers
+    <select id="set-finger">
+      <option value="auto">Auto: fingers draw until a stylus is used, then fingers scroll</option>
+      <option value="draw">Fingers draw (scroll and zoom with two fingers)</option>
+      <option value="scroll">Fingers scroll only (stylus draws)</option>
+    </select>
+  </label>
 
   <h4>About</h4>
   <p class="hint">Inkwell <span id="app-version"></span> · <a href="#" id="check-update">Check for updates</a></p>

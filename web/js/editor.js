@@ -29,7 +29,7 @@ export class Editor {
     this.tool = 'pen'; this.color = COLORS[0]; this.size = SIZES[0];
     this.page = null;
     this.pointers = new Map(); this.gStart = null;
-    this.action = null; this.penSeen = false; this.penOnly = false;
+    this.action = null; this.penSeen = false; this.fingerMode = 'auto';
     this.sel = null; this.lasso = null; this.eraserPos = null;
     this.aiDraw = null; this.userScrolledAt = 0;
     this.dirty = new Set(); this.raf = 0;
@@ -70,7 +70,7 @@ export class Editor {
   clampView() {
     const v = this.view, pw = PAGE_W * v.z, ph = PAGE_H * v.z;
     v.tx = pw + 24 <= this.W ? (this.W - pw) / 2 : clamp(v.tx, this.W - pw - 12, 12);
-    v.ty = ph + 24 <= this.H ? Math.max(12, (this.H - ph) / 2 - 30) : clamp(v.ty, this.H - ph - 96, 12);
+    v.ty = ph + 24 <= this.H ? (this.W < 600 ? 12 : Math.max(12, (this.H - ph) / 2 - 30)) : clamp(v.ty, this.H - ph - 96, 12);
   }
   toPage(e) {
     const r = this.stage.getBoundingClientRect();
@@ -240,10 +240,11 @@ export class Editor {
 
   onDown(e) {
     if (!this.page) return;
-    if (e.pointerType === 'pen') this.penSeen = true;
+    if (e.pointerType === 'pen' && !this.penSeen) { this.penSeen = true; this.hooks.onPen?.(); }
     const touch = e.pointerType === 'touch';
     try { this.cv.overlay.setPointerCapture(e.pointerId); } catch {}
-    if (touch && (this.penOnly || this.penSeen || this.pointers.size)) return this.gestureDown(e);
+    const fingersScroll = this.fingerMode === 'scroll' || (this.fingerMode === 'auto' && this.penSeen);
+    if (touch && (fingersScroll || this.pointers.size)) return this.gestureDown(e);
     if (touch && this.action) {
       if (this.action.pointerType === 'touch') {
         // A second finger while finger-drawing means pan/zoom: drop the stroke.
