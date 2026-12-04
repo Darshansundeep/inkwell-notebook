@@ -229,6 +229,11 @@
       <label class="field">Max tokens <input id="pv-max" type="number" step="1" min="64" placeholder="default"></label>
     </div>
     <label class="check"><input type="checkbox" id="pv-vision"> Vision model (can read handwriting from the page)</label>
+    <div class="test-box">
+      <button type="button" class="btn" id="pv-test"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>Test connection</button>
+      <ul id="pv-steps" class="test-steps"></ul>
+      <div id="pv-models" class="model-chips hidden"></div>
+    </div>
     <label class="field">Extra request JSON (optional) <input id="pv-extra" placeholder='{"top_p": 0.9}' autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     <div class="ask-foot">
       <button type="button" class="btn ghost danger" id="pv-delete">Delete</button>

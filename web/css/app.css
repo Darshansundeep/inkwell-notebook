@@ -221,6 +221,21 @@ dialog textarea { width: 100%; resize: none; font-size: 18px; }
   background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 14px; font-size: 15px; line-height: 1.4; box-shadow: var(--shadow-lg); text-align: center; }
 .toast .chip { margin-left: 8px; color: var(--ink); }
 
+/* ---------------------------------------------------------------- connection test */
+.test-box { border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 14px 0 4px; background: var(--soft); }
+.test-steps { list-style: none; margin: 0; padding: 0; }
+.test-steps:not(:empty) { margin-top: 10px; }
+.test-steps li { display: flex; gap: 9px; align-items: flex-start; font-size: 14px; line-height: 1.4; padding: 4px 0; }
+.test-steps li i { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px; }
+.test-steps .ok i { background: #2e9b5c; }
+.test-steps .warn i { background: #d68a1c; }
+.test-steps .fail i { background: var(--danger); }
+.test-steps .run i { border: 2px solid var(--accent); border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.model-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; max-height: 140px; overflow-y: auto; }
+.model-chips .chip { font-size: 13px; padding: 5px 11px; }
+.model-chips .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
 /* ---------------------------------------------------------------- phones */
 @media (max-width: 600px) {
   :root { --tb-h: 56px; }

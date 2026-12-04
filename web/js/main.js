@@ -1,5 +1,5 @@
 import { $, $$, h, uid, toast, settings, debounce, fmtDate } from './util.js';
-import { providerStore, testProvider, PRESETS } from './providers.js';
+import { providerStore, testProvider, testConnection, PRESETS } from './providers.js';
 import { APP_VERSION } from './version.js';
 import { profile, memories, LEVELS, STYLES, levelForAge } from './profile.js';
 import { store } from './store.js';
@@ -566,16 +566,43 @@ function editProvider(p) {
     if (!confirm(`Delete "${p.name}"?`)) return;
     providerStore.remove(p.id); renderProviders(); dlg.close();
   };
+  const readForm = () => ({
+    id: p.id, name: $('#pv-name').value.trim(), type: $('#pv-type').value,
+    baseUrl: $('#pv-url').value.trim().replace(/\/+$/, ''), model: $('#pv-model').value.trim(),
+    apiKey: $('#pv-key').value.trim(), vision: $('#pv-vision').checked,
+    temperature: $('#pv-temp').value, maxTokens: $('#pv-max').value, extra: $('#pv-extra').value.trim(),
+  });
+
+  // Test connection: checks the details as typed, before saving.
+  $('#pv-steps').replaceChildren();
+  $('#pv-models').classList.add('hidden');
+  $('#pv-test').onclick = async () => {
+    const cfg = readForm();
+    if (cfg.extra) { try { JSON.parse(cfg.extra); } catch { return toast('Extra request JSON is not valid JSON.'); } }
+    const btn = $('#pv-test'), steps = $('#pv-steps'), rows = {};
+    btn.disabled = true;
+    steps.replaceChildren();
+    $('#pv-models').classList.add('hidden');
+    const icon = { ok: '✓', warn: '!', fail: '×', run: '' };
+    await testConnection(cfg, ({ key, state, text, models }) => {
+      const li = rows[key] || (rows[key] = steps.appendChild(h('li', {})));
+      li.className = state;
+      li.replaceChildren(h('i', {}, icon[state]), h('span', {}, text));
+      if (models?.length > 1) {
+        const pick = () => $$('#pv-models .chip').forEach(c => c.classList.toggle('active', c.textContent === $('#pv-model').value));
+        $('#pv-models').replaceChildren(...models.slice(0, 60).map(m => h('button', { type: 'button', class: 'chip', onclick: () => { $('#pv-model').value = m; pick(); } }, m)));
+        $('#pv-models').classList.remove('hidden');
+        pick();
+      } else if (models?.length === 1 && !$('#pv-model').value) $('#pv-model').value = models[0];
+    }).catch(e => toast(e.message));
+    btn.disabled = false;
+  };
+
   $('#prov-form').onsubmit = e => {
     e.preventDefault();
-    const extra = $('#pv-extra').value.trim();
-    if (extra) { try { JSON.parse(extra); } catch { return toast('Extra request JSON is not valid JSON.'); } }
-    const saved = providerStore.upsert({
-      id: p.id, name: $('#pv-name').value.trim(), type: $('#pv-type').value,
-      baseUrl: $('#pv-url').value.trim().replace(/\/+$/, ''), model: $('#pv-model').value.trim(),
-      apiKey: $('#pv-key').value.trim(), vision: $('#pv-vision').checked,
-      temperature: $('#pv-temp').value, maxTokens: $('#pv-max').value, extra,
-    });
+    const cfg = readForm();
+    if (cfg.extra) { try { JSON.parse(cfg.extra); } catch { return toast('Extra request JSON is not valid JSON.'); } }
+    const saved = providerStore.upsert(cfg);
     if (isNew || providerStore.list().length === 1) settings.set('providerId', saved.id);
     renderProviders();
     dlg.close();

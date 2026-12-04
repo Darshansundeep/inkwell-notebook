@@ -208,3 +208,87 @@ export async function testProvider(p) {
     return { ok: false, error: ctrl.signal.aborted ? 'Timed out after 30 s.' : explainFetchError(p, e) };
   } finally { clearTimeout(timer); }
 }
+
+// ---------------------------------------------------------------- connection test (used by the model form)
+
+function friendlyHttp(p, e) {
+  const m = String(e.message || '');
+  const code = +(m.match(/^(\d{3}):/) || [])[1];
+  if (code === 401 || code === 403) return `The server refused the API key (${code}). Check the key.`;
+  if (code === 404) return `Not found (404). Check the Base URL (it usually ends in /v1) and the model name.${m.length > 5 ? ' Server said: ' + m.slice(5, 160) : ''}`;
+  if (code === 400 || code === 422) return `The server rejected the request (${code}). Often the model name is wrong. Server said: ${m.slice(5, 200)}`;
+  if (code === 429) return 'Rate limited or out of credit (429).';
+  if (code >= 500) return `The model server had an error (${code}): ${m.slice(5, 200)}`;
+  return explainFetchError(p, e);
+}
+
+// Lists model ids the server offers (OpenAI-compatible and Anthropic both have GET /models).
+export async function listModels(p, signal) {
+  const base = p.baseUrl.replace(/\/+$/, '');
+  const res = p.type === 'anthropic'
+    ? await fetch(base + '/v1/models', { signal, headers: { 'x-api-key': p.apiKey || '', 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } })
+    : await fetch(base + '/models', { signal, headers: p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {} });
+  if (!res.ok) throw await httpError(res);
+  const j = await res.json();
+  return (j.data || j.models || []).map(m => m.id || m.name).filter(Boolean).sort();
+}
+
+function digitImage(d) {
+  const c = document.createElement('canvas');
+  c.width = 160; c.height = 120;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 160, 120);
+  x.fillStyle = '#111'; x.font = 'bold 90px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(String(d), 80, 64);
+  return c.toDataURL('image/png');
+}
+
+// Runs the checks one by one and reports each through onStep({ key, state: 'run'|'ok'|'warn'|'fail', text, models }).
+export async function testConnection(p, onStep) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 45000);
+  const timed = e => (ctrl.signal.aborted ? 'No answer within 45 seconds.' : friendlyHttp(p, e));
+  try {
+    if (!/^https?:\/\/[^/]+/i.test(p.baseUrl || '')) { onStep({ key: 'url', state: 'fail', text: 'Enter a Base URL starting with https://' }); return false; }
+
+    onStep({ key: 'server', state: 'run', text: 'Contacting the server…' });
+    let models = [];
+    try {
+      models = await listModels(p, ctrl.signal);
+      onStep({ key: 'server', state: 'ok', text: models.length ? `Server reachable. It offers ${models.length} model${models.length === 1 ? '' : 's'}${models.length > 1 ? ' (tap one to use it)' : ''}.` : 'Server reachable.', models });
+    } catch (e) {
+      // Some servers have no /models endpoint; the chat test below is what really matters.
+      if (e instanceof TypeError || ctrl.signal.aborted) { onStep({ key: 'server', state: 'fail', text: timed(e) }); return false; }
+      onStep({ key: 'server', state: 'warn', text: `Could not list models (${friendlyHttp(p, e)}). Trying a chat anyway…` });
+    }
+
+    if (!p.model) { onStep({ key: 'chat', state: 'fail', text: 'Enter a model name (or tap one from the list above).' }); return false; }
+    if (models.length && !models.includes(p.model)) onStep({ key: 'name', state: 'warn', text: `"${p.model}" is not in the server's list. Check the spelling.` });
+
+    onStep({ key: 'chat', state: 'run', text: `Asking ${p.model} a test question…` });
+    const t0 = performance.now();
+    let out = '';
+    try {
+      for await (const d of streamText(p, { question: 'Reply with one heading part that says: Ready to write!' }, ctrl.signal)) out += d;
+    } catch (e) { onStep({ key: 'chat', state: 'fail', text: timed(e) }); return false; }
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    if (!out.trim()) { onStep({ key: 'chat', state: 'fail', text: 'The model answered with nothing.' }); return false; }
+    const follows = out.split('\n').some(l => { try { return typeof JSON.parse(l.trim()).type === 'string'; } catch { return false; } });
+    onStep({ key: 'chat', state: follows ? 'ok' : 'warn', text: follows
+      ? `The model answered in ${secs} s and follows the writing format.`
+      : `The model answered in ${secs} s, but not in the writing format, so answers will be plain handwriting without diagrams. A larger or instruction-tuned model usually fixes this.` });
+
+    if (p.vision) {
+      onStep({ key: 'vision', state: 'run', text: 'Checking it can read images (needed for Start)…' });
+      const d = 2 + Math.floor(Math.random() * 7);
+      let seen = '';
+      try {
+        for await (const t of streamText(p, { question: 'What digit is in this image? Reply with only the digit.', image: digitImage(d), system: 'You are a test. Reply with only the digit you see.' }, ctrl.signal)) seen += t;
+      } catch (e) { onStep({ key: 'vision', state: 'fail', text: `Image test failed: ${timed(e)} Untick "Vision" if this model can't read images.` }); return false; }
+      onStep({ key: 'vision', state: seen.includes(String(d)) ? 'ok' : 'warn', text: seen.includes(String(d))
+        ? 'It can read images, so writing a question and tapping Start will work.'
+        : `It replied "${seen.trim().slice(0, 40)}" instead of ${d}. It may not really read images; Start needs a vision model.` });
+    }
+    return true;
+  } finally { clearTimeout(timer); }
+}
