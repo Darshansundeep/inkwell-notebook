@@ -1,11 +1,16 @@
 # Publishing a GitHub Release deploys that version of the app to GitHub Pages
 # and attaches a zip of the web app to the release.
+# It can also be run by hand (Actions → Release → Run workflow) for an existing release tag.
 name: Release
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (e.g. v0.3.0)
+        required: true
 
 permissions:
   contents: write
@@ -16,19 +21,19 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  VERSION: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.VERSION }}
 
       - name: Stamp version
         run: |
-          VERSION="${{ github.event.release.tag_name || format('dev-{0}', github.run_number) }}"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           sed -i "s/__VERSION__/$VERSION/g" web/sw.js web/js/version.js
           grep -q "$VERSION" web/sw.js
 
@@ -36,13 +41,21 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web
-      - id: deployment
-        uses: actions/deploy-pages@v4
 
       - name: Attach zip to the release
-        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd web && zip -qr "../inkwell-web-${VERSION}.zip" .)
-          gh release upload "${{ github.event.release.tag_name }}" "inkwell-web-${VERSION}.zip" --clobber
+          gh release upload "$VERSION" "inkwell-web-${VERSION}.zip" --clobber
+
+  # A separate job, so the uploaded site is fully registered before deploying.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
