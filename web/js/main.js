@@ -43,7 +43,7 @@ app.narrate = text => {
 app.aiStatus = text => {
   $('#ai-status').classList.toggle('hidden', !text);
   if (text) $('#ai-status-text').textContent = text;
-  $('#start-btn').disabled = !!text;
+  $('#start-btn').classList.toggle('busy', !!text);
 };
 
 // ---------------------------------------------------------------- saving
@@ -212,6 +212,30 @@ async function insertPage(at, template) {
   await store.putNotebook(nb);
   return page;
 }
+
+// The conversation and the lesson in progress belong to the notebook, so the thread
+// continues across pages.
+app.conversation = () => {
+  const nb = app.nb;
+  if (!nb) return [];
+  if (!nb.chat?.length) { // notebooks from before v0.4.2 kept it on the page
+    const legacy = editor.page?.chat || [];
+    return legacy.slice(-6);
+  }
+  return nb.chat.slice(-8);
+};
+app.saveTurn = turn => {
+  const nb = app.nb;
+  if (!nb) return;
+  nb.chat = [...(nb.chat || []), { ...turn, at: Date.now() }].slice(-12);
+  store.putNotebook(nb);
+};
+app.lesson = () => app.nb?.lesson || null;
+app.setLesson = l => {
+  if (!app.nb) return;
+  app.nb.lesson = { ...l, at: Date.now() };
+  store.putNotebook(app.nb);
+};
 
 // Used by the magic writer when an answer runs past the bottom of the page.
 app.addPageAfterCurrent = async fromPage => {
@@ -424,22 +448,25 @@ function checkVision() {
 // ---------------------------------------------------------------- Start: read the handwritten question
 
 function runAsk(opts) {
-  if (writer.busy) return toast('Still writing the last answer…');
+  if (writer.busy) writer.stop(); // a new question interrupts; the conversation so far is kept
   if (!currentProvider()) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   $('#feedback').classList.add('hidden');
+  if (app.nb) app.nb.lastAskAt = Date.now();
   writer.ask(opts);
 }
 
-// The question is the ink written since the AI's last answer on this page (or the lasso selection).
+// The question is what the learner wrote since they last tapped Start (or the lasso selection).
+// Works even if they wrote while the AI was still writing.
 function questionInk() {
   if (editor.sel) return editor.selTransformed();
-  const S = editor.page.strokes, out = [];
+  const S = editor.page.strokes, since = app.nb?.lastAskAt;
+  if (since && S.some(st => st.t)) return S.filter(st => !st.ai && st.t > since);
+  const out = [];
   for (let i = S.length - 1; i >= 0 && !S[i].ai; i--) out.unshift(S[i]);
   return out;
 }
 
 $('#start-btn').onclick = () => {
-  if (writer.busy) return;
   const p = currentProvider();
   if (!p) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   const strokes = questionInk();

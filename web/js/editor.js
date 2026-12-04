@@ -333,7 +333,7 @@ export class Editor {
     this.action = null;
     if (a.kind === 'ink') {
       const st = a.stroke;
-      const s = makeStroke(st.tool, st.color, st.size, st.pts);
+      const s = makeStroke(st.tool, st.color, st.size, st.pts, { t: Date.now() });
       this.pushHistory();
       this.page.strokes.push(s);
       this.addToCache(s);

@@ -96,7 +96,7 @@ export function learnerContext() {
   if (st.length) lines.push(`- Preferred style: ${st.join('; ')}.`);
   const mem = memories.list().slice(-25);
   if (mem.length) {
-    lines.push('- What you remember about this learner from earlier sessions:');
+    lines.push('- What you remember about this learner from earlier sessions (background only; never let it change the topic):');
     for (const m of mem) lines.push(`  * ${m.note}`);
   }
   lines.push('', 'MEMORY: if you notice something lasting and useful about the learner (an interest, something they find hard, a preferred way of learning, their level in a subject) that is not already listed above, add ONE final line {"type":"memory","note":"..."} (max 20 words). Do not add one otherwise.');

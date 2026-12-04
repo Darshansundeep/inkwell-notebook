@@ -77,7 +77,7 @@ export class MagicWriter {
     try {
       if (!provider) throw new Error('Add an AI model first: tap the gear icon, then "Add model".');
       const parser = new PartParser(part => parts.push(part));
-      for await (const d of streamText(provider, { question, image, history: page.chat || [], system: SYSTEM_PROMPT + learnerContext() + space }, s.ctrl.signal)) parser.push(d);
+      for await (const d of streamText(provider, { question, image, history: this.app.conversation(), system: SYSTEM_PROMPT + learnerContext() + this.lessonContext() + space }, s.ctrl.signal)) parser.push(d);
       parser.end();
       s.raw = parser.raw;
       if (!parts.length) this.app.toast('The model returned an empty answer.');
@@ -99,17 +99,30 @@ export class MagicWriter {
     if (!s.queue.length && !s.cur) this.finish();
   }
 
+  // What is being taught right now, so new writing is read in that context.
+  lessonContext() {
+    const l = this.app.lesson();
+    if (!l?.topic) return '';
+    const lines = ['', 'CURRENT LESSON (keep teaching this; switch only if the learner clearly asks about something new):', `- Subject: ${l.subject || 'General'}. Topic: ${l.topic}.`];
+    if (l.check) lines.push(`- Your last "Your turn" question was: "${l.check}"`);
+    lines.push('- The learner\'s new writing is most likely an answer to that question, their working on a problem from this lesson, or a follow-up question about it. Read it that way and continue from where the lesson is.');
+    return lines.join('\n');
+  }
+
   // Adds what happened to the learning history (dashboard).
   record(parts, page, s) {
     const where = { notebookId: page.notebookId, pageId: page.id };
-    const last = () => { try { return JSON.parse(localStorage.getItem('inkwell.lastTopic') || 'null'); } catch { return null; } };
+    const last = () => this.app.lesson();
     for (const p of parts) {
       const t = String(p.type || '').toLowerCase();
       if (t === 'heading' || t === 'title') {
         const topic = String(p.topic || p.text || '').slice(0, 80), subject = String(p.subject || 'General').slice(0, 40);
         if (!topic) continue;
-        localStorage.setItem('inkwell.lastTopic', JSON.stringify({ topic, subject }));
+        this.app.setLesson({ topic, subject, check: '' });
         learnlog.add({ kind: 'lesson', topic, subject, question: s.question || '', ...where });
+      } else if (t === 'check' || t === 'quiz') {
+        const check = String(p.text || p.question || '').slice(0, 300);
+        if (check) this.app.setLesson({ ...(last() || {}), check });
       } else if (t === 'feedback' || t === 'verdict') {
         const prev = last();
         const result = verdict(p);
@@ -427,7 +440,7 @@ export class MagicWriter {
       const p = 0.5 + 0.14 * Math.sin(i * 0.7 + c.len * 0.01) - 0.18 * (Math.max(0, 0.12 - t) + Math.max(0, t - 0.88)) / 0.12;
       pts.push(Math.round(P[i * 2] * 10) / 10, Math.round(P[i * 2 + 1] * 10) / 10, Math.max(0.2, p));
     }
-    const stroke = makeStroke('pen', c.color, c.size, pts, { ai: true });
+    const stroke = makeStroke('pen', c.color, c.size, pts, { ai: true, t: Date.now() });
     const ed = this.editor;
     if (!s.touched.has(s.page.id)) { ed.pushHistory(s.page); s.touched.add(s.page.id); }
     if (ed.page === s.page) ed.appendStroke(stroke);
@@ -490,9 +503,7 @@ export class MagicWriter {
     this.editor.aiDraw = null;
     this.editor.markDirty('ai');
     if (s.raw) {
-      const target = s.page;
-      target.chat = [...(target.chat || []), { q: s.question || '(handwritten question)', a: s.raw }].slice(-6);
-      this.app.queueSave(target);
+      this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
     }
     this.app.aiStatus(null);
     if (s.raw) this.app.offerFeedback?.(s.question || 'the handwritten question');
