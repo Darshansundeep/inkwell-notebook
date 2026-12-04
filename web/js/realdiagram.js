@@ -73,12 +73,13 @@ export async function searchCommons(query, { fetchFn = fetch, headers = {}, excl
 export async function findDiagram(query, { fetchFn = fetch, headers = {}, exclude = [], maxTries = 5, timeLimit = 12000 } = {}) {
   const deadline = Date.now() + timeLimit;
   const cands = await searchCommons(query, { fetchFn, headers, exclude, deadline });
-  let fallback = null;
+  let fallback = null, busy = false;
   for (const c of cands.slice(0, maxTries)) {
     try {
-      if (Date.now() > deadline) break;
+      if (Date.now() > deadline) { busy = true; break; }
       const r = await politeFetch(c.url, fetchFn, headers, deadline);
-      if (!r?.ok) continue;
+      if (!r) { busy = true; continue; }
+      if (!r.ok) continue;
       const d = convertSvg(await r.text());
       if (!d || d.strokes.length < 8) continue;
       const out = { ...d, source: { title: c.title, page: c.page, license: c.license, licenseUrl: c.licenseUrl, author: c.author } };
@@ -87,6 +88,8 @@ export async function findDiagram(query, { fetchFn = fetch, headers = {}, exclud
       if (!fallback && !d.stats.letterShapes) fallback = out;
     } catch { /* try the next one */ }
   }
+  // Throttled or out of time: say so, so callers retry later instead of remembering "nothing found".
+  if (!fallback && busy) throw new Error('Wikimedia Commons is busy');
   return fallback;
 }
 
