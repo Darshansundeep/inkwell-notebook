@@ -100,9 +100,19 @@ export class MagicWriter {
       this.app.aiStatus('Finding a textbook diagram…');
       await Promise.all(reals.map(async p => {
         try { p._real = await this.app.realDiagram(String(p.search || p.topic || p.query || s.question || '')); } catch { p._real = null; }
-        if (!p._real) p.kind = 'none'; // nothing suitable found: the written explanation still follows
       }));
       if (this.session !== s) return;
+      // No textbook diagram exists for this topic: ask the model to draw its own labelled ink sketch.
+      for (const p of reals.filter(x => !x._real)) {
+        p.kind = 'none';
+        if (!provider || given) continue;
+        this.app.aiStatus('Drawing a diagram…');
+        try {
+          const sk = await this.sketchFor(provider, p, s);
+          if (sk) Object.assign(p, sk, { kind: 'sketch', type: 'diagram' });
+        } catch { /* the written explanation still follows */ }
+        if (this.session !== s) return;
+      }
     }
     this.record(parts, page, s);
     const plan = this.fit(s, parts, { startY, base, phoneK, pageEmpty: !bottom, forceFresh });
@@ -114,6 +124,22 @@ export class MagicWriter {
     if (s.queue.length) this.app.aiStatus(`Writing · ${provider?.model || ''}`);
     s.done = true;
     if (!s.queue.length && !s.cur) this.finish();
+  }
+
+  // One labelled "sketch" diagram part, drawn by the model, for when no textbook diagram was found.
+  async sketchFor(provider, want, s) {
+    const topic = String(want.search || want.topic || s.question || '').slice(0, 120);
+    const labels = (want.labels || []).map(String).slice(0, 8);
+    const ask = `Draw ONE labelled textbook-style diagram of: ${topic}.` + (labels.length ? ` Label these parts: ${labels.join(', ')}.` : '') +
+      ` Reply with exactly one JSON line: a {"type":"diagram","kind":"sketch",...} part as described in the instructions. Show the real shape of the thing (side or cross-section view, as a textbook would), with accurate proportions. No other text.`;
+    const found = [];
+    const parser = new PartParser(part => found.push(part));
+    for await (const d of streamText(provider, { question: ask, history: [], system: SYSTEM_PROMPT + learnerContext() }, s.ctrl.signal)) parser.push(d);
+    parser.end();
+    const sk = found.find(x => String(x.type || '').toLowerCase() === 'diagram' && (x.shapes || x.parts || x.elements || x.paths));
+    if (!sk) return null;
+    const { type, kind, ...rest } = sk;
+    return rest;
   }
 
   // What is being taught right now, so new writing is read in that context.
