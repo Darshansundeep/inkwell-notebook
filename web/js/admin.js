@@ -50,7 +50,7 @@ $('#a-signout').onclick = () => { account.signOut(); showLogin(); };
 
 // ---------------------------------------------------------------- tabs
 
-const TABS = { overview, models, users, invites, settingsTab };
+const TABS = { overview, models, users, invites, settingsTab, diagrams };
 let tab = 'overview';
 $$('#a-tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
 function render() {
@@ -316,6 +316,46 @@ async function invites() {
           h('td', {}, fmtDate(new Date(i.created_at).getTime())),
           h('td', {}, h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete invite ${i.code}?`)) return; await api('invite_delete', { code: i.code }); render(); }) }, 'Delete')));
       })) : h('div', { class: 'a-empty' }, 'No invites yet.'));
+}
+
+// ---------------------------------------------------------------- diagrams
+
+const kb = b => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+async function diagrams() {
+  const { rows, totalBytes } = await api('diagrams');
+  const found = rows.filter(r => r.status === 'auto' || r.status === 'pinned');
+  const topic = h('input', { class: 'a-search', style: { maxWidth: '220px', backgroundImage: 'none', paddingLeft: '12px' }, placeholder: 'Topic, e.g. human heart' });
+  const file = h('input', { class: 'a-search', style: { maxWidth: '360px', backgroundImage: 'none', paddingLeft: '12px' }, placeholder: 'Commons file, e.g. Heart diagram-en.svg' });
+  const statusPill = r => h('span', { class: 'pill-status ' + (r.status === 'pinned' || r.status === 'auto' ? 'on' : r.status === 'blocked' ? 'bad' : 'off') },
+    { auto: 'Found', pinned: 'Pinned', blocked: 'Blocked', none: 'Not found' }[r.status] || r.status);
+  $('#a-body').replaceChildren(
+    h('h2', {}, 'Diagrams'),
+    h('p', { class: 'lead' }, 'Real textbook diagrams found on Wikimedia Commons the first time a topic is taught, converted to ink and shared by all learners. Block a poor one to search again, or pin a specific Commons file for a topic.'),
+    h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(3, 1fr)' } },
+      tile('Topics with a diagram', n(found.length), `${n(rows.length - found.length)} not found or blocked`),
+      tile('Storage used', kb(totalBytes), 'in the database (compressed further by Postgres)'),
+      tile('Times shown', n(rows.reduce((a, r) => a + (r.uses || 0), 0)), 'all diagrams')),
+    h('div', { class: 'card' }, h('h3', {}, 'Pin a diagram'),
+      h('p', { class: 'card-sub' }, 'Find a diagram on commons.wikimedia.org, copy its file name, and pin it for a topic.'),
+      h('div', { class: 'a-row', style: { marginBottom: 0 } }, topic, file,
+        h('button', { class: 'btn primary', onclick: run(async e => {
+          e.currentTarget.disabled = true;
+          try { const r = await api('diagram_pin', { topic: topic.value, title: file.value }); toast(`Pinned for "${topic.value}" (${r.parts} labelled parts).`); render(); }
+          finally { e.currentTarget.disabled = false; }
+        }) }, 'Pin'))),
+    rows.length ? h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table' },
+      h('tr', {}, ...['Topic', 'Status', 'Diagram', 'Licence', 'Shown', 'Size', ''].map(t => h('th', {}, t))),
+      ...rows.map(r => h('tr', {},
+        h('td', {}, h('b', {}, r.query), h('div', { class: 'hint' }, r.key)),
+        h('td', {}, statusPill(r)),
+        h('td', {}, r.source_title ? h('a', { href: r.source_page, target: '_blank', rel: 'noopener' }, r.source_title) : '–', r.author ? h('div', { class: 'hint' }, r.author) : null),
+        h('td', {}, r.license || '–'),
+        h('td', { class: 'num' }, n(r.uses)),
+        h('td', { class: 'num' }, r.size_bytes ? kb(r.size_bytes) : '–'),
+        h('td', {}, h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'nowrap' } },
+          r.source_title ? h('button', { class: 'btn sm', title: 'Reject this file and search again next time', onclick: run(async () => { await api('diagram_block', { key: r.key }); toast('Blocked. A different diagram will be found next time.'); render(); }) }, 'Find another') : null,
+          h('button', { class: 'btn sm ghost danger', onclick: run(async () => { await api('diagram_delete', { key: r.key }); render(); }) }, 'Remove')))))))
+      : h('div', { class: 'a-empty' }, 'No diagrams yet. They appear here the first time a learner is taught a topic with a textbook figure.'));
 }
 
 // ---------------------------------------------------------------- settings

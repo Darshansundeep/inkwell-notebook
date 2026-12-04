@@ -129,6 +129,12 @@ Use **Test** next to each model to check it.
   itself stroke by stroke* (no pen), or *Write with a pen shown* (a slim stylus).
 - **Handwriting styles:** Felix, School print, Elfin, Rounded print, Neat slanted, Allure, Classic cursive,
   Engineer's print (Settings shows a preview of each).
+- **Real textbook diagrams:** for topics with a standard figure (organs, cells, plants, the earth, machines…) the
+  AI asks for a real diagram. The server finds an openly licensed one on Wikimedia Commons, converts it to black
+  ink with pen shading, removes the original labels (keeping where they pointed) and saves it in Supabase so every
+  learner gets it instantly afterwards. Inkwell writes its own labels and a credit line. Admin → Diagrams shows each
+  topic's diagram, its licence, uses and storage, with "Find another" and "Pin" a specific Commons file.
+  Self-hosted copies (GitHub Pages, DGX Spark) fetch and convert diagrams in the browser and cache them on the device.
 - **Real visuals:** objects and machines are drawn as labelled sketches (e.g. an electric scooter with its wheels,
   deck, battery, motor and handlebar labelled), and maths is drawn to exact proportion: fraction pies and bars,
   number lines with jumps, groups of dots, square grids (area, squares, percent) and proportional bars

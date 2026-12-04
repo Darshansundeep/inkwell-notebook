@@ -94,6 +94,16 @@ export class MagicWriter {
       if (t === 'question' && !s.question) s.question = String(p.text || '').slice(0, 300);
       if (t === 'memory') memories.add(p.note || p.text, 'ai');
     }
+    // Real textbook diagrams are fetched (and converted) before the page is planned.
+    const reals = parts.filter(p => String(p.type || '').toLowerCase() === 'diagram' && /^(real|textbook|photo)$/i.test(String(p.kind || '')));
+    if (reals.length) {
+      this.app.aiStatus('Finding a textbook diagram…');
+      await Promise.all(reals.map(async p => {
+        try { p._real = await this.app.realDiagram(String(p.search || p.topic || p.query || s.question || '')); } catch { p._real = null; }
+        if (!p._real) p.kind = 'none'; // nothing suitable found: the written explanation still follows
+      }));
+      if (this.session !== s) return;
+    }
     this.record(parts, page, s);
     const plan = this.fit(s, parts, { startY, base, phoneK, pageEmpty: !bottom, forceFresh });
     if (plan) { s.queue = plan.queue; s.k = plan.k; }
@@ -331,8 +341,11 @@ export class MagicWriter {
       const pts = op.pts;
       for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * s.k + MARGIN_X; pts[i + 1] = pts[i + 1] * s.k + top; }
       // Lines and boxes are drawn a bit faster than lettering, like a teacher sketching.
-      const inkBlack = /sketch|drawing|picture|illustration|label/i.test(String(part.kind || '')) && !op.text;
-      this.enqueue(s, pts, { size: (op.text ? 2.4 : op.thin ? 1.3 : 2.6 * (op.weight || 1)) * Math.max(0.75, op.k), mul: op.text ? 1 : op.thin ? 2.6 : 1.6, ...(inkBlack ? { color: s.board ? '#f4f1e6' : '#24221e' } : {}) });
+      const inkBlack = /sketch|drawing|picture|illustration|label|real|textbook|photo/i.test(String(part.kind || '')) && !op.text;
+      const color = op.grey ? this.ink(s, 'grey') : inkBlack ? (s.board ? '#f4f1e6' : '#24221e') : undefined;
+      // Real diagrams have many strokes, so they are drawn faster than handwriting.
+      const mul = op.text ? 1 : op.fast ? (op.thin ? 6 : 3.5) : op.thin ? 2.6 : 1.6;
+      this.enqueue(s, pts, { size: (op.text ? (op.grey ? 1.6 : 2.4) : op.thin ? 1.2 : 2.4 * (op.weight || 1)) * Math.max(0.75, op.k), mul, ...(color ? { color } : {}) });
     }
     this.pause(s, 700);
     s.y = snap(s, top + dh + s.g.step * 0.6);

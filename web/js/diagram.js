@@ -382,9 +382,15 @@ function sketch(hand, d, availW) {
       const p = pts(s); if (p.length >= 2) ops.push({ pts: roughPoly(p, false, 0.5), phase: 1 });
     }
   }
-  // Labels: left side for parts on the left half, right side for the rest, spread out vertically.
+  placeLabels(hand, ops, labels.map(l => { const [ax, ay] = P(l.x, l.y); return { text: l.text, ax, ay }; }), ox, drawW, labelW);
+  if (d.title) { const m = measure(hand, str(d.title), drawW, 20); ops.push(...textOps(hand, str(d.title), ox + drawW / 2, H * k + 18, drawW, 20, 'center', 3).ops); void m; }
+  return ops;
+}
+
+// Labels in columns beside a drawing, each with a pointer line to its part (anchors in layout coords).
+function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
   const sides = { left: [], right: [] };
-  for (const l of labels) { const [ax, ay] = P(l.x, l.y); (ax < ox + drawW / 2 ? sides.left : sides.right).push({ ...l, ax, ay }); }
+  for (const l of labels) (l.ax < ox + drawW / 2 ? sides.left : sides.right).push(l);
   const xh = 18, gapY = 46;
   for (const [side, list] of Object.entries(sides)) {
     list.sort((a, b) => a.ay - b.ay);
@@ -394,12 +400,49 @@ function sketch(hand, d, availW) {
       const ty = Math.max(l.ay - m.h / 2, prev + 8);
       prev = ty + Math.max(m.h, gapY - 8);
       const tx = side === 'left' ? ox - 22 : ox + drawW + 22;
-      ops.push({ pts: roughEllipse(l.ax, l.ay, 3, 3), phase: 2 });
-      ops.push({ pts: roughLine(l.ax, l.ay, tx + (side === 'left' ? 4 : -4), ty + m.h / 2, 0.3), phase: 2 });
-      ops.push(...textOps(hand, l.text, tx, ty, labelW - 10, xh, side === 'left' ? 'right' : 'left', 3).ops);
+      ops.push({ pts: roughEllipse(l.ax, l.ay, 3, 3), phase: phase - 1 });
+      ops.push({ pts: roughLine(l.ax, l.ay, tx + (side === 'left' ? 4 : -4), ty + m.h / 2, 0.3), phase: phase - 1 });
+      ops.push(...textOps(hand, l.text, tx, ty, labelW - 10, xh, side === 'left' ? 'right' : 'left', phase).ops);
     }
   }
-  if (d.title) { const m = measure(hand, str(d.title), drawW, 20); ops.push(...textOps(hand, str(d.title), ox + drawW / 2, H * k + 18, drawW, 20, 'center', 3).ops); void m; }
+}
+
+// ---------------------------------------------------------------- real textbook diagram (from Wikimedia Commons)
+
+// part._real holds the converted drawing; part.labels names the parts the lesson explains.
+function real(hand, d, availW) {
+  const r = d._real;
+  if (!r?.strokes?.length) return null;
+  const norm = t => String(t).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const match = want => {
+    const nw = norm(want), ws = nw.split(' ').filter(x => x.length > 2);
+    let best = null, bs = 0;
+    for (const p of r.parts || []) {
+      const np = norm(p.name), pw = np.split(' ');
+      const sc = np === nw ? 10 : np.includes(nw) || nw.includes(np) ? 6 : ws.filter(x => pw.includes(x)).length * 2;
+      if (sc > bs) { bs = sc; best = p; }
+    }
+    return bs >= 2 ? best : null;
+  };
+  const want = (d.labels || []).map(str).filter(Boolean).slice(0, 8);
+  const seen = new Set();
+  let labels = (want.length ? want.map(w => { const p = match(w); return p && { text: w, x: p.x, y: p.y }; }) : (r.parts || []).slice(0, 6).map(p => ({ text: p.name, x: p.x, y: p.y })))
+    .filter(l => l && !seen.has(`${l.x},${l.y}`) && seen.add(`${l.x},${l.y}`));
+  const labelW = labels.length ? 200 : 0;
+  let drawW = Math.min(availW - (labels.length ? labelW * 2 + 60 : 0), 720), k = drawW / r.w;
+  if (r.h * k > 760) { k = 760 / r.h; drawW = r.w * k; }
+  const ox = labels.length ? labelW + 30 + Math.max(0, (availW - labelW * 2 - 60 - drawW) / 2) : (availW - drawW) / 2;
+  const ops = [];
+  for (const s of r.strokes) {
+    const pts = new Array(s.length - 1);
+    for (let i = 1; i < s.length; i += 2) { pts[i - 1] = ox + s[i] * k; pts[i] = s[i + 1] * k; }
+    ops.push({ pts, phase: 1, weight: Math.max(0.5, Math.min(1.8, s[0])), fast: true });
+  }
+  for (const h of r.hatch || []) ops.push({ pts: [ox + h[0] * k, h[1] * k, ox + h[2] * k, h[3] * k], phase: 2, thin: true, fast: true });
+  placeLabels(hand, ops, labels.map(l => ({ text: l.text, ax: ox + l.x * k, ay: l.y * k })), ox, drawW, labelW, 4);
+  const src = r.source || {};
+  const credit = `Diagram: ${src.author || 'Wikimedia Commons contributors'}${src.license ? ' · ' + src.license : ''} · Wikimedia Commons`;
+  for (const o of textOps(hand, credit, ox + drawW / 2, r.h * k + 10, Math.max(drawW, 520), 11, 'center', 5).ops) ops.push({ ...o, grey: true });
   return ops;
 }
 
@@ -532,6 +575,7 @@ function bars(hand, d, availW) {
 const KINDS = {
   flowchart, flow: flowchart, process: flowchart, cycle: flowchart, mindmap, mind_map: mindmap, timeline, table, comparison: table,
   sketch, drawing: sketch, picture: sketch, labelled: sketch, labeled: sketch, illustration: sketch,
+  real, textbook: real, photo: real,
   fraction, fractions: fraction, numberline, number_line: numberline, groups, array: groups, grid, area: grid, percent: grid,
   bars, bar: bars, bar_chart: bars, chart: bars,
 };

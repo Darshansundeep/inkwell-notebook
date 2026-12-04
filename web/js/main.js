@@ -8,6 +8,7 @@ import { Editor } from './editor.js';
 import { MagicWriter } from './ai.js';
 import { loadHand } from './handwriting.js';
 import { learnlog, summary, fmtDuration, dayKey } from './learnlog.js';
+import { findDiagram } from './realdiagram.js';
 import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds, inkLines } from './ink.js';
 
 const TEMPLATES = [
@@ -267,6 +268,25 @@ app.offerChoice = options => {
   } }, h('b', {}, 'ABCD'[i]), o)));
   bar.classList.remove('hidden');
   if (isCheckIn) setTimeout(() => proficiencyPop('checkin'), 900);
+};
+
+// Real textbook diagrams: from the Inkwell server (shared cache) when hosted, otherwise straight from
+// Wikimedia Commons, converted on this device and cached here.
+const realCache = new Map();
+app.realDiagram = async query => {
+  const key = query.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!key) return null;
+  if (realCache.has(key)) return realCache.get(key);
+  let d = null;
+  if (account.hosted) {
+    const r = await fetch(`/api/diagram?q=${encodeURIComponent(query)}`, { headers: { authorization: `Bearer ${await account.token()}` }, cache: 'no-store' });
+    d = r.ok ? (await r.json()).diagram : null;
+  } else {
+    d = await store.getDiagram(key).catch(() => null);
+    if (!d) { d = await findDiagram(query).catch(() => null); if (d) store.putDiagram(key, d).catch(() => {}); }
+  }
+  realCache.set(key, d);
+  return d;
 };
 
 // Used by the magic writer when an answer runs past the bottom of the page.

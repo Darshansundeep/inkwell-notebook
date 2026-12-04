@@ -1,0 +1,57 @@
+// GET /api/diagram?q=human heart  — a real textbook diagram for a topic, as Inkwell ink.
+// Looks in the shared cache first; otherwise finds one on Wikimedia Commons, converts it and saves it.
+import { handle, json, currentUser, db, rpc, HttpError, q } from './_lib.js';
+import { findDiagram, convertSvg } from '../web/js/realdiagram.js';
+
+const UA = { 'user-agent': process.env.DIAGRAM_USER_AGENT || 'InkwellDiagramClient/1.0' };
+const RETRY_NONE_AFTER = 7 * 864e5; // try again a week after finding nothing
+
+export const topicKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(w => !['the', 'a', 'an', 'of', 'diagram'].includes(w)).join('-').slice(0, 80);
+
+export async function saveDiagram(key, query, d, status = 'auto', excluded) {
+  const data = { w: d.w, h: d.h, strokes: d.strokes, hatch: d.hatch, parts: d.parts };
+  const row = {
+    key, query, status, data, size_bytes: JSON.stringify(data).length, updated_at: new Date().toISOString(),
+    source_title: d.source?.title || null, source_page: d.source?.page || null, license: d.source?.license || null,
+    license_url: d.source?.licenseUrl || null, author: d.source?.author || null,
+    ...(excluded ? { excluded } : {}),
+  };
+  await db('diagrams', { method: 'POST', prefer: 'resolution=merge-duplicates', body: row });
+  return row;
+}
+
+export const publicDiagram = r => r && r.data ? { ...r.data, source: { title: r.source_title, page: r.source_page, license: r.license, licenseUrl: r.license_url, author: r.author } } : null;
+
+// Converts one specific Commons file (used when the admin pins a diagram).
+export async function fetchCommonsFile(title) {
+  const t = String(title).replace(/^File:/i, '').trim();
+  const api = `https://commons.wikimedia.org/w/api.php?action=query&titles=${encodeURIComponent('File:' + t)}&prop=imageinfo&iiprop=url|mime|extmetadata&iiextmetadatafilter=LicenseShortName|Artist|LicenseUrl&format=json`;
+  const info = await (await fetch(api, { headers: UA })).json();
+  const ii = Object.values(info.query?.pages || {})[0]?.imageinfo?.[0];
+  if (!ii || ii.mime !== 'image/svg+xml') throw new HttpError(400, 'That file was not found, or it is not an SVG diagram.');
+  const strip = v => String(v?.value || '').replace(/<[^>]+>/g, '').trim();
+  const d = convertSvg(await (await fetch(ii.url, { headers: UA })).text());
+  if (!d) throw new HttpError(400, 'That diagram could not be converted.');
+  return { ...d, source: { title: t, page: ii.descriptionurl, license: strip(ii.extmetadata?.LicenseShortName), licenseUrl: strip(ii.extmetadata?.LicenseUrl), author: strip(ii.extmetadata?.Artist).slice(0, 120) } };
+}
+
+export const GET = handle(async request => {
+  await currentUser(request);
+  const query = (new URL(request.url).searchParams.get('q') || '').trim().slice(0, 120);
+  const key = topicKey(query);
+  if (!key) throw new HttpError(400, 'Missing topic.');
+
+  const [row] = await db(`diagrams?key=eq.${q(key)}&select=*`);
+  if (row?.status === 'blocked') return json({ diagram: null });
+  if (row?.data && row.status !== 'none') { rpc('diagram_used', { p_key: key }).catch(() => {}); return json({ diagram: publicDiagram(row) }); }
+  if (row?.status === 'none' && Date.now() - new Date(row.updated_at).getTime() < RETRY_NONE_AFTER) return json({ diagram: null });
+
+  const d = await findDiagram(query, { headers: UA, exclude: row?.excluded || [] }).catch(() => null);
+  if (!d) {
+    await db('diagrams', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, query, status: 'none', updated_at: new Date().toISOString() } });
+    return json({ diagram: null });
+  }
+  const saved = await saveDiagram(key, query, d, 'auto', row?.excluded);
+  rpc('diagram_used', { p_key: key }).catch(() => {});
+  return json({ diagram: publicDiagram(saved) });
+});

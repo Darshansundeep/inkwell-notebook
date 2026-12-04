@@ -5,7 +5,7 @@
 let dbp = null;
 function db() {
   return dbp ||= new Promise((resolve, reject) => {
-    const r = indexedDB.open('inkwell', 2);
+    const r = indexedDB.open('inkwell', 3);
     r.onupgradeneeded = e => {
       const d = r.result;
       if (e.oldVersion < 1) {
@@ -13,6 +13,7 @@ function db() {
         d.createObjectStore('pages', { keyPath: 'id' });
       }
       if (e.oldVersion < 2) d.createObjectStore('log', { keyPath: 'id' }); // learning history for the dashboard
+      if (e.oldVersion < 3) d.createObjectStore('diagrams', { keyPath: 'key' }); // textbook diagrams cached on this device
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
@@ -40,6 +41,8 @@ export const store = {
     return all.sort((a, b) => b.updated - a.updated);
   },
   getNotebook: id => run('notebooks', 'readonly', s => s.get(id)),
+  getDiagram: key => run('diagrams', 'readonly', s => s.get(key)).then(r => r?.d || null),
+  putDiagram: (key, d) => run('diagrams', 'readwrite', s => { s.put({ key, d, at: Date.now() }); }),
   addLog: entry => run('log', 'readwrite', s => { s.put(entry); }),
   listLog: () => run('log', 'readonly', s => s.getAll()),
   putNotebook: nb => run('notebooks', 'readwrite', s => { s.put(nb); }),

@@ -1,6 +1,7 @@
 // /api/admin?action=... — everything the admin panel does. Admin accounts only.
 import crypto from 'node:crypto';
 import { handle, json, currentUser, db, rpc, readJSON, encrypt, decrypt, authApi, getSettings, startOfTodayUTC, HttpError, q, toLogin } from './_lib.js';
+import { topicKey, saveDiagram, fetchCommonsFile } from './diagram.js';
 
 const DAY = 864e5;
 const PROVIDER_FIELDS = ['name', 'type', 'base_url', 'model', 'vision', 'active', 'priority', 'price_in', 'price_out', 'extra'];
@@ -65,6 +66,10 @@ export const GET = handle(async request => {
     return json({ days: Object.values(days), models: Object.values(models) });
   }
   if (action === 'invites') return json(await db('invites?select=*&order=created_at.desc'));
+  if (action === 'diagrams') {
+    const rows = await db('diagrams?select=key,query,status,source_title,source_page,license,author,size_bytes,uses,updated_at,excluded&order=updated_at.desc&limit=1000');
+    return json({ rows, totalBytes: rows.reduce((a, r) => a + (r.size_bytes || 0), 0) });
+  }
   if (action === 'providers') return json((await db('providers?select=*&order=priority.asc,created_at.asc')).map(publicProvider));
   if (action === 'settings') return json(await getSettings());
   throw new HttpError(404, 'Unknown action.');
@@ -115,6 +120,24 @@ export const POST = handle(async request => {
     return json(row);
   }
   if (action === 'invite_delete') { await db(`invites?code=eq.${q(b.code)}`, { method: 'DELETE' }); return json({ ok: true }); }
+
+  if (action === 'diagram_block') {
+    // Reject the current file for this topic; the next request searches again without it.
+    const [row] = await db(`diagrams?key=eq.${q(b.key)}&select=key,source_title,excluded`);
+    if (!row) throw new HttpError(404, 'Unknown diagram.');
+    const excluded = [...new Set([...(row.excluded || []), row.source_title].filter(Boolean))];
+    await db(`diagrams?key=eq.${q(b.key)}`, { method: 'PATCH', body: { status: b.forever ? 'blocked' : 'none', data: null, size_bytes: 0, excluded, updated_at: new Date(0).toISOString() } });
+    return json({ ok: true });
+  }
+  if (action === 'diagram_pin') {
+    const key = topicKey(b.topic);
+    if (!key || !b.title) throw new HttpError(400, 'Enter a topic and a Wikimedia Commons file name.');
+    const d = await fetchCommonsFile(b.title);
+    const [row] = await db(`diagrams?key=eq.${q(key)}&select=excluded`);
+    await saveDiagram(key, String(b.topic), d, 'pinned', row?.excluded || []);
+    return json({ ok: true, key, parts: d.parts.length });
+  }
+  if (action === 'diagram_delete') { await db(`diagrams?key=eq.${q(b.key)}`, { method: 'DELETE' }); return json({ ok: true }); }
 
   if (action === 'provider_save') {
     const row = {};
