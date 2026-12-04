@@ -46,9 +46,11 @@ export const GET = handle(async request => {
   if (row?.data && row.status !== 'none') { rpc('diagram_used', { p_key: key }).catch(() => {}); return json({ diagram: publicDiagram(row) }); }
   if (row?.status === 'none' && Date.now() - new Date(row.updated_at).getTime() < RETRY_NONE_AFTER) return json({ diagram: null });
 
-  const d = await findDiagram(query, { headers: UA, exclude: row?.excluded || [] }).catch(() => null);
+  let timedOut = false;
+  const d = await findDiagram(query, { headers: UA, exclude: row?.excluded || [], timeLimit: 12000 }).catch(e => { timedOut = true; return null; });
   if (!d) {
-    await db('diagrams', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, query, status: 'none', updated_at: new Date().toISOString() } });
+    // Remember "nothing found" only when Commons actually answered; a slow or busy moment is retried next time.
+    if (!timedOut) await db('diagrams', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, query, status: 'none', updated_at: new Date().toISOString() } });
     return json({ diagram: null });
   }
   const saved = await saveDiagram(key, query, d, 'auto', row?.excluded);

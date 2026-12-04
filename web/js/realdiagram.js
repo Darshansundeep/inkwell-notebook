@@ -12,30 +12,36 @@ const words = s => String(s).toLowerCase().replace(/\.svg$/, '').split(/[^a-z0-9
 
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 // Fetch with back-off: Wikimedia answers 429 when asked too often.
-async function politeFetch(url, fetchFn, headers, tries = 3) {
+// Never waits past `deadline` (ms timestamp): a learner should not sit waiting for a picture.
+async function politeFetch(url, fetchFn, headers, deadline = Infinity, tries = 3) {
   for (let i = 0; i < tries; i++) {
+    if (Date.now() > deadline) return null;
     try {
-      const r = await fetchFn(url, { headers });
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl && setTimeout(() => ctrl.abort(), Math.max(500, Math.min(8000, deadline - Date.now())));
+      const r = await fetchFn(url, { headers, ...(ctrl ? { signal: ctrl.signal } : {}) });
+      clearTimeout(timer);
       if (r.status !== 429 && r.status !== 503) return r;
-      const wait = Math.min(6, +r.headers.get('retry-after') || 1.5 * (i + 1));
-      await sleep(wait * 1000);
-    } catch { await sleep(800 * (i + 1)); }
+      const wait = Math.min(4, +r.headers.get('retry-after') || 1.5 * (i + 1)) * 1000;
+      if (Date.now() + wait > deadline) return null;
+      await sleep(wait);
+    } catch { if (Date.now() + 800 > deadline) return null; await sleep(800); }
   }
   return null;
 }
-async function getJSON(url, fetchFn, headers) {
-  const r = await politeFetch(url, fetchFn, headers);
+async function getJSON(url, fetchFn, headers, deadline) {
+  const r = await politeFetch(url, fetchFn, headers, deadline);
   const t = r ? await r.text() : '';
   if (r?.ok && t.startsWith('{')) return JSON.parse(t);
   throw new Error('Wikimedia Commons did not answer');
 }
 
 // Returns licensed SVG diagrams for a topic, best first.
-export async function searchCommons(query, { fetchFn = fetch, headers = {}, exclude = [] } = {}) {
+export async function searchCommons(query, { fetchFn = fetch, headers = {}, exclude = [], deadline = Infinity } = {}) {
   const q = `${query} diagram filetype:drawing`;
   const url = `${API}?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrnamespace=6&gsrlimit=40`
     + `&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiextmetadatafilter=LicenseShortName|Artist|LicenseUrl&format=json&origin=*`;
-  const data = await getJSON(url, fetchFn, headers);
+  const data = await getJSON(url, fetchFn, headers, deadline);
   const qw = new Set(words(query));
   const out = [];
   for (const p of Object.values(data.query?.pages || {})) {
@@ -64,12 +70,14 @@ export async function searchCommons(query, { fetchFn = fetch, headers = {}, excl
 // Finds, downloads and converts the best diagram. Returns the converted diagram or null.
 // Prefers diagrams with real text labels (so Inkwell can write its own), and avoids ones whose
 // lettering was turned into drawn shapes (it would be redrawn as blotchy ink).
-export async function findDiagram(query, { fetchFn = fetch, headers = {}, exclude = [], maxTries = 5 } = {}) {
-  const cands = await searchCommons(query, { fetchFn, headers, exclude });
+export async function findDiagram(query, { fetchFn = fetch, headers = {}, exclude = [], maxTries = 5, timeLimit = 12000 } = {}) {
+  const deadline = Date.now() + timeLimit;
+  const cands = await searchCommons(query, { fetchFn, headers, exclude, deadline });
   let fallback = null;
   for (const c of cands.slice(0, maxTries)) {
     try {
-      const r = await politeFetch(c.url, fetchFn, headers);
+      if (Date.now() > deadline) break;
+      const r = await politeFetch(c.url, fetchFn, headers, deadline);
       if (!r?.ok) continue;
       const d = convertSvg(await r.text());
       if (!d || d.strokes.length < 8) continue;
