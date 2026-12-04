@@ -171,6 +171,8 @@ async function openNotebook(id) {
   $('#editor').classList.remove('hidden');
   $('#nb-title').textContent = nb.title;
   closePops();
+  $('#choice-bar').classList.add('hidden');
+  updateStartLabel();
   await goToPage(Math.min(nb.lastPage || 0, nb.pageIds.length - 1));
 }
 
@@ -235,6 +237,24 @@ app.setLesson = l => {
   if (!app.nb) return;
   app.nb.lesson = { ...l, at: Date.now() };
   store.putNotebook(app.nb);
+  updateStartLabel();
+};
+
+// The main button says "Submit" when a "Your turn" question is waiting for an answer.
+function updateStartLabel() {
+  const waiting = !!app.nb?.lesson?.awaiting;
+  $('#start-btn span').textContent = waiting ? 'Submit' : 'Start';
+  $('#start-btn').title = waiting ? 'Write your answer on the page, then tap Submit' : 'Write your question on the page, then tap Start';
+}
+
+// "Keep practising / move on" choice buttons after a check-in.
+app.offerChoice = options => {
+  const bar = $('#choice-bar');
+  bar.replaceChildren(...options.map((o, i) => h('button', { onclick: () => {
+    bar.classList.add('hidden');
+    runAsk({ question: o, quiet: true, anchorY: editor.contentBottom() });
+  } }, h('b', {}, 'ABC'[i]), o)));
+  bar.classList.remove('hidden');
 };
 
 // Used by the magic writer when an answer runs past the bottom of the page.
@@ -451,6 +471,7 @@ function runAsk(opts) {
   if (writer.busy) writer.stop(); // a new question interrupts; the conversation so far is kept
   if (!currentProvider()) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   $('#feedback').classList.add('hidden');
+  $('#choice-bar').classList.add('hidden');
   if (app.nb) app.nb.lastAskAt = Date.now();
   writer.ask(opts);
 }
@@ -470,7 +491,7 @@ $('#start-btn').onclick = () => {
   const p = currentProvider();
   if (!p) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   const strokes = questionInk();
-  if (!strokes.length) return toast('Write your question on the page, then tap Start.');
+  if (!strokes.length) return toast(app.nb?.lesson?.awaiting ? 'Write your answer on the page, then tap Submit.' : 'Write your question on the page, then tap Start.');
   if (!p.vision) return toast(`"${p.name}" can't read handwriting. Choose a vision model in Settings, or use ⋯ → Type a question instead.`, 8000);
   const image = strokesImage(strokes, editor.page.template);
   const anchorY = unionBounds(strokes)[3];

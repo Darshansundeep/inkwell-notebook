@@ -40,7 +40,7 @@ export class MagicWriter {
   }
   get busy() { return !!this.session; }
 
-  async ask({ question, image, anchorY }) {
+  async ask({ question, image, anchorY, quiet }) {
     if (this.session) return;
     const ed = this.editor;
     ed.clearSelection();
@@ -52,7 +52,7 @@ export class MagicWriter {
     const s = this.session = {
       hand, board, page, color: board ? '#f4f1e6' : settings.get('aiColor'),
       queue: [], cur: null, done: false, instant: settings.get('speed') === 'instant', pace: pace(), effect: settings.get('writeEffect') || 'fade',
-      ctrl: new AbortController(), touched: new Set(), raw: '', question, typed: !!question, last: 0, tip: null, pauseLeft: 0, k: phoneK,
+      ctrl: new AbortController(), touched: new Set(), raw: '', question, typed: !!question && !quiet, last: 0, tip: null, pauseLeft: 0, k: phoneK,
     };
 
     // Where the answer starts: below the question (or below everything on the page).
@@ -103,35 +103,67 @@ export class MagicWriter {
   lessonContext() {
     const l = this.app.lesson();
     if (!l?.topic) return '';
+    const names = ['very easy', 'easy', 'medium', 'harder', 'challenging'];
+    const level = l.level || 2;
     const lines = ['', 'CURRENT LESSON (keep teaching this; switch only if the learner clearly asks about something new):', `- Subject: ${l.subject || 'General'}. Topic: ${l.topic}.`];
-    if (l.check) lines.push(`- Your last "Your turn" question was: "${l.check}"`);
-    lines.push('- The learner\'s new writing is most likely an answer to that question, their working on a problem from this lesson, or a follow-up question about it. Read it that way and continue from where the lesson is.');
+    if (l.awaitingChoice) {
+      lines.push('- You last asked whether they want to keep practising or move on. Their new writing (or tap) is their choice: "keep practising" means give feedback-free encouragement and ONE new check question at the current level; "move on" means start a new lesson on the next topic you suggested (heading, diagram, explanation, check).');
+    } else if (l.check) {
+      lines.push(`- Your last "Your turn" question was: "${l.check}"`);
+      lines.push('- The learner\'s new writing is most likely an answer to that question, their working on a problem from this lesson, or a follow-up question about it. Read it that way and continue from where the lesson is.');
+    }
+    // Adaptive difficulty: one step harder after a right answer, one step easier after a wrong one.
+    const answered = l.answered || 0;
+    lines.push(`- PRACTICE: ${answered} question${answered === 1 ? '' : 's'} answered in this topic so far. Current difficulty: level ${level} of 5 (${names[level - 1]}).`);
+    if (l.check && !l.awaitingChoice) {
+      const up = Math.min(5, level + 1), down = Math.max(1, level - 1);
+      lines.push(`- If their answer is correct, make your NEXT check question one step harder (level ${up}, ${names[up - 1]}): e.g. bigger numbers, one more step, or applying the idea in a new situation.`);
+      lines.push(`- If it is wrong, make the NEXT check question one step easier (level ${down}, ${names[down - 1]}) and closely related to the mistake, so they can succeed and rebuild confidence.`);
+      lines.push(`- If it is partly right, keep the next check question at level ${level}.`);
+      if ((l.sinceCheckIn || 0) + 1 >= 3) {
+        lines.push(`- CHECK-IN: this will be their ${(l.sinceCheckIn || 0) + 1}${['th', 'st', 'nd', 'rd'][(l.sinceCheckIn || 0) + 1] || 'th'} answer in a row. After your feedback (and short explanation), do NOT ask another check question. Instead end with a choice part: {"type":"choice","text":"Great work! What would you like to do next?","options":["Keep practising ${l.topic}","Move on to <the most sensible next topic>"]}`);
+      }
+    }
     return lines.join('\n');
   }
 
   // Adds what happened to the learning history (dashboard).
   record(parts, page, s) {
     const where = { notebookId: page.notebookId, pageId: page.id };
-    const last = () => this.app.lesson();
+    let L = { ...(this.app.lesson() || {}) };
+    let changed = false, choice = null;
     for (const p of parts) {
       const t = String(p.type || '').toLowerCase();
       if (t === 'heading' || t === 'title') {
         const topic = String(p.topic || p.text || '').slice(0, 80), subject = String(p.subject || 'General').slice(0, 40);
         if (!topic) continue;
-        this.app.setLesson({ topic, subject, check: '' });
+        // A new lesson starts at an easy-medium level; the same topic keeps its level.
+        const same = L.topic && L.topic.toLowerCase() === topic.toLowerCase();
+        L = same ? { ...L, check: '', awaiting: false, awaitingChoice: false } : { topic, subject, check: '', level: 2, answered: 0, sinceCheckIn: 0, awaiting: false };
+        changed = true;
         learnlog.add({ kind: 'lesson', topic, subject, question: s.question || '', ...where });
       } else if (t === 'check' || t === 'quiz') {
         const check = String(p.text || p.question || '').slice(0, 300);
-        if (check) this.app.setLesson({ ...(last() || {}), check });
+        if (check) { L.check = check; L.awaiting = true; L.awaitingChoice = false; changed = true; }
+      } else if (t === 'choice') {
+        choice = (Array.isArray(p.options) ? p.options : []).map(String).filter(Boolean).slice(0, 3);
+        L.awaiting = false; L.awaitingChoice = true; L.sinceCheckIn = 0; changed = true;
       } else if (t === 'feedback' || t === 'verdict') {
-        const prev = last();
         const result = verdict(p);
-        learnlog.add({ kind: 'answer', result, topic: String(p.topic || prev?.topic || s.question || 'Practice').slice(0, 80), subject: p.subject || prev?.subject || 'General', ...where });
+        L.level = Math.max(1, Math.min(5, (L.level || 2) + (result === 'correct' ? 1 : result === 'wrong' ? -1 : 0)));
+        L.answered = (L.answered || 0) + 1;
+        L.sinceCheckIn = (L.sinceCheckIn || 0) + 1;
+        L.lastResult = result; L.awaiting = false; changed = true;
+        learnlog.add({ kind: 'answer', result, level: L.level, topic: String(p.topic || L.topic || s.question || 'Practice').slice(0, 80), subject: p.subject || L.subject || 'General', ...where });
         if (result === 'correct') this.app.addStar?.();
       } else if ((t === 'score' || t === 'grade') && (!p.label || /writ/i.test(p.label))) {
         learnlog.add({ kind: 'handwriting', score: +p.value || +p.score || 0, max: +p.max || +p.out_of || 10, ...where });
       }
     }
+    // A reply to a "keep practising / move on" choice that is neither feedback nor a new check clears it.
+    if (L.awaitingChoice && !choice && parts.some(p => /check|heading|title/i.test(p.type || ''))) L.awaitingChoice = false;
+    if (changed || L.awaitingChoice !== this.app.lesson()?.awaitingChoice) this.app.setLesson(L);
+    s.choice = choice;
   }
 
   // ---------------------------------------------------------------- one-page planning
@@ -224,6 +256,7 @@ export class MagicWriter {
     if (type === 'feedback' || type === 'verdict') return this.layoutFeedback(s, part);
     if (type === 'score' || type === 'grade') return this.layoutScore(s, part);
     if (type === 'check' || type === 'quiz') return this.layoutCheck(s, part);
+    if (type === 'choice') return this.layoutChoice(s, part);
     if (type === 'diagram' || part.kind) return this.layoutDiagram(s, part);
     const text = String(part.text ?? part.content ?? '').trim();
     if (!text) return;
@@ -344,6 +377,25 @@ export class MagicWriter {
     this.enqueue(s, roughRect(MARGIN_X - 8, top, Math.min(w, RIGHT - MARGIN_X + 16), s.y - s.g.step * 0.55 - top), { color, size: 2.6, mul: 1.6 });
     this.layoutText(s, 'Write your answer below, then tap Start.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
     s.y += s.g.step * 1.5; // room to answer
+    this.pause(s, 500);
+  }
+
+  // "What next?" with the options in boxes; the same options appear as buttons on screen.
+  layoutChoice(s, part) {
+    const options = (Array.isArray(part.options) ? part.options : []).map(String).filter(Boolean).slice(0, 3);
+    const color = this.ink(s, 'purple');
+    s.y = snap(s, s.y + s.g.step * 0.3);
+    const text = String(part.text || 'What would you like to do next?');
+    s.queue.push({ type: 'say', text: text + ' ' + options.join(', or ') });
+    this.layoutText(s, text, { xh: s.g.xh * 1.05, color, size: 3 });
+    options.forEach((o, i) => {
+      const top = s.y - s.g.step * 0.95;
+      const lines = this.layoutText(s, `${'ABC'[i]})  ${o}`, { xh: s.g.xh, indent: 22 * s.k, color, size: 2.8 });
+      const w = Math.max(...lines.map(l => l.w)) + 50 * s.k;
+      this.enqueue(s, roughRect(MARGIN_X - 6, top, Math.min(w, RIGHT - MARGIN_X + 12), s.y - s.g.step * 0.62 - top), { color, size: 2.4, mul: 1.6 });
+      s.y += s.g.step * 0.45;
+    });
+    this.layoutText(s, 'Tap a choice, or write A or B and tap Start.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
     this.pause(s, 500);
   }
 
@@ -506,7 +558,8 @@ export class MagicWriter {
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
     }
     this.app.aiStatus(null);
-    if (s.raw) this.app.offerFeedback?.(s.question || 'the handwritten question');
+    if (s.choice?.length) this.app.offerChoice?.(s.choice);
+    else if (s.raw) this.app.offerFeedback?.(s.question || 'the handwritten question');
   }
 
   skip() {

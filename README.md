@@ -108,6 +108,10 @@ Use **Test** next to each model to check it.
   Start: a correct answer gets a green tick, stars, confetti and warm praise; a partly right or wrong answer gets
   kind encouragement and the right explanation. Then a slightly harder question or a suggestion of what to learn
   next. Correct answers earn stars.
+- **Adaptive practice:** each topic has a difficulty level (1–5). A right answer makes the next question one step
+  harder, a wrong one makes it one step easier and closely related to the mistake. After every three answers it
+  checks in: keep practising, or move on to the next topic (tap a button or write A/B). The main button reads
+  **Submit** while a question is waiting for an answer.
 - **Handwriting check:** write a few words and ask "how is my handwriting?" for a teacher-style mark out of 10
   with what's good and 1–2 tips.
 - **My learning** (library or ⋯ menu): time spent (today, week, total, last 14 days), topics learned by subject
