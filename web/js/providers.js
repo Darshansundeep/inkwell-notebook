@@ -130,8 +130,11 @@ async function* streamOpenAI(p, req, signal) {
   }
 }
 
+// Anthropic paths already include /v1, so accept a Base URL typed with or without it.
+const anthropicBase = p => (p.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '').replace(/\/v1$/, '');
+
 async function* streamAnthropic(p, req, signal) {
-  const res = await fetch((p.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '') + '/v1/messages', {
+  const res = await fetch(anthropicBase(p) + '/v1/messages', {
     method: 'POST', signal,
     headers: {
       'content-type': 'application/json', 'x-api-key': p.apiKey || '', 'anthropic-version': '2023-06-01',
@@ -226,7 +229,7 @@ function friendlyHttp(p, e) {
 export async function listModels(p, signal) {
   const base = p.baseUrl.replace(/\/+$/, '');
   const res = p.type === 'anthropic'
-    ? await fetch(base + '/v1/models', { signal, headers: { 'x-api-key': p.apiKey || '', 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } })
+    ? await fetch(anthropicBase(p) + '/v1/models', { signal, headers: { 'x-api-key': p.apiKey || '', 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } })
     : await fetch(base + '/models', { signal, headers: p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {} });
   if (!res.ok) throw await httpError(res);
   const j = await res.json();
