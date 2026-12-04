@@ -111,7 +111,7 @@ async function models() {
     h('h2', {}, 'Models'),
     h('p', { class: 'lead' }, 'Learners use the first active model (lowest priority number). If it fails, the next one is tried. Handwriting needs a vision model. API keys are encrypted and never shown again.'),
     h('div', { class: 'a-row' }, h('button', { class: 'btn primary', onclick: () => editModel() }, 'Add model')),
-    list.length ? h('table', { class: 'a-table' },
+    list.length ? h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table' },
       h('tr', {}, ...['Priority', 'Name', 'Model', 'Status', 'Vision', 'Key', 'Price (in / out per 1M)', ''].map(t => h('th', {}, t))),
       ...list.map(p => {
         const result = h('span', { class: 'hint' });
@@ -119,7 +119,11 @@ async function models() {
           h('td', { class: 'num' }, String(p.priority)),
           h('td', {}, h('b', {}, p.name), h('div', { class: 'hint' }, `${p.type === 'anthropic' ? 'Anthropic' : 'OpenAI-compatible'} · ${p.base_url}`)),
           h('td', {}, h('code', { class: 'code' }, p.model)),
-          h('td', {}, h('span', { class: 'pill-status ' + (p.active ? 'on' : 'off') }, p.active ? 'Active' : 'Off')),
+          h('td', {}, h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: p.active, onchange: run(async e => {
+            await api('provider_save', { id: p.id, active: e.target.checked });
+            e.target.parentElement.querySelector('span').textContent = e.target.checked ? 'On' : 'Off';
+            toast(e.target.checked ? `${p.name} is on.` : `${p.name} is off.`);
+          }) }), h('i'), h('span', {}, p.active ? 'On' : 'Off'))),
           h('td', {}, p.vision ? 'Yes' : 'No'),
           h('td', {}, p.has_key ? h('span', { class: 'pill-status on' }, 'Saved') : h('span', { class: 'pill-status off' }, 'None')),
           h('td', { class: 'num' }, `$${p.price_in} / $${p.price_out}`),
@@ -128,7 +132,7 @@ async function models() {
             h('button', { class: 'btn sm', onclick: () => editModel(p) }, 'Edit'),
             h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete "${p.name}"?`)) return; await api('provider_delete', { id: p.id }); render(); }) }, 'Delete')),
             result));
-      }))
+      })))
       : h('div', { class: 'a-empty' }, 'No models yet. Add your Claude (Anthropic) key, or your own vLLM server, to let learners ask questions.'));
 }
 
@@ -184,19 +188,29 @@ async function users() {
   $('#a-body').replaceChildren(
     h('h2', {}, 'Users'),
     h('p', { class: 'lead' }, `${list.length} account${list.length === 1 ? '' : 's'}. Token use and cost per person, priced with each model's rates from Models. Leave the daily limit empty to use the default from Settings.`),
-    h('div', { class: 'a-row' }, h('button', { class: 'btn primary', onclick: () => addUser() }, 'Add user'), h('div', { class: 'spacer' }), h('label', { class: 'field-inline' }, 'Usage for', periodSel)),
-    h('table', { class: 'a-table' },
+    h('div', { class: 'a-row' },
+      h('button', { class: 'btn primary', onclick: () => addUser() }, 'Add user'),
+      h('input', { class: 'a-search', type: 'search', placeholder: 'Search users', oninput: e => {
+        const q = e.target.value.trim().toLowerCase();
+        $$('#a-body tr[data-search]').forEach(tr => { tr.style.display = !q || tr.dataset.search.includes(q) ? '' : 'none'; });
+      } }),
+      h('div', { class: 'spacer' }), h('label', { class: 'field-inline' }, 'Usage for', periodSel)),
+    h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table' },
       h('tr', {}, ...['User', 'Role', 'Status', 'Daily limit', 'Today', 'Answers', 'Input tokens', 'Output tokens', 'Cost', 'Per answer', ''].map(t => h('th', {}, t))),
       ...list.map(u => {
         const quota = h('input', { type: 'number', min: 0, value: u.daily_quota ?? '', placeholder: 'default' });
         quota.onchange = run(async () => { await api('user_update', { id: u.id, daily_quota: quota.value }); toast('Daily limit saved.'); });
         const role = h('select', {}, h('option', { value: 'user', selected: u.role === 'user' }, 'Learner'), h('option', { value: 'admin', selected: u.role === 'admin' }, 'Admin'));
         role.onchange = run(async () => { await api('user_update', { id: u.id, role: role.value }); toast('Role saved.'); });
-        return h('tr', {},
+        return h('tr', { 'data-search': loginName(u.email).toLowerCase() },
           h('td', {}, h('b', {}, loginName(u.email)), h('div', { class: 'hint' }, u.invite_code === 'created by admin' ? `created by admin · ${fmtDate(new Date(u.created_at).getTime())}` : u.invite_code ? `invite ${u.invite_code}` : `joined ${fmtDate(new Date(u.created_at).getTime())}`)),
           h('td', {}, role),
-          h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => { await api('user_update', { id: u.id, status: u.status === 'blocked' ? 'active' : 'blocked' }); render(); }) },
-            u.status === 'blocked' ? 'Paused · resume' : 'Active · pause')),
+          h('td', {}, h('label', { class: 'switch', title: 'Paused accounts cannot sign in or ask questions' },
+            h('input', { type: 'checkbox', checked: u.status !== 'blocked', onchange: run(async e => {
+              await api('user_update', { id: u.id, status: e.target.checked ? 'active' : 'blocked' });
+              e.target.parentElement.querySelector('span').textContent = e.target.checked ? 'Active' : 'Paused';
+              toast(e.target.checked ? 'Account active.' : 'Account paused.');
+            }) }), h('i'), h('span', {}, u.status === 'blocked' ? 'Paused' : 'Active'))),
           h('td', {}, quota),
           h('td', { class: 'num' }, n(u.answers_today)),
           h('td', { class: 'num' }, n(u.answers)),
@@ -213,7 +227,7 @@ async function users() {
       }),
       h('tr', { class: 'total' }, h('td', {}, h('b', {}, 'Total')), h('td', {}), h('td', {}), h('td', {}), h('td', {}),
         h('td', { class: 'num' }, h('b', {}, n(tot.answers))), h('td', { class: 'num' }, h('b', {}, tokens(tot.input))), h('td', { class: 'num' }, h('b', {}, tokens(tot.output))),
-        h('td', { class: 'num' }, h('b', {}, money(tot.cost))), h('td', { class: 'num' }, tot.answers ? money(tot.cost / tot.answers) : '–'), h('td', {}))));
+        h('td', { class: 'num' }, h('b', {}, money(tot.cost))), h('td', { class: 'num' }, tot.answers ? money(tot.cost / tot.answers) : '–'), h('td', {})))));
 }
 
 // One user's token use and cost, day by day and per model (last 30 days).

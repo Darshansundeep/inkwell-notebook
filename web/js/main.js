@@ -246,11 +246,11 @@ app.setLesson = l => {
   updateStartLabel();
 };
 
-// The main button says "Submit" when a "Your turn" question is waiting for an answer.
+// The main button says "Check answer" when a "Your turn" question is waiting for an answer, else "Teach me".
 function updateStartLabel() {
   const waiting = !!app.nb?.lesson?.awaiting;
-  $('#start-btn span').textContent = waiting ? 'Submit' : 'Start';
-  $('#start-btn').title = waiting ? 'Write your answer on the page, then tap Submit' : 'Write your question on the page, then tap Start';
+  $('#start-btn span').textContent = waiting ? 'Check answer' : 'Teach me';
+  $('#start-btn').title = waiting ? 'Write your answer on the page, then tap Check answer' : 'Write your question on the page, then tap Teach me';
   updateHintBtn();
 }
 
@@ -506,7 +506,7 @@ $('#start-btn').onclick = () => {
   const p = currentProvider();
   if (!p) { if (account.hosted) return showAuth(); toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   const strokes = questionInk();
-  if (!strokes.length) return toast(app.nb?.lesson?.awaiting ? 'Write your answer on the page, then tap Submit.' : 'Write your question on the page, then tap Start.');
+  if (!strokes.length) return toast(app.nb?.lesson?.awaiting ? 'Write your answer on the page, then tap Check answer.' : 'Write your question on the page, then tap Teach me.');
   if (!p.vision && !app.nb?.lesson?.trace) return toast(`"${p.name}" can't read handwriting. Choose a vision model in Settings, or use ⋯ → Type a question instead.`, 8000);
   if (app.nb?.lesson?.trace) { editor.clearSelection(); return scoreTracing(strokes); }
   const lines = inkLines(strokes);
@@ -587,8 +587,43 @@ function openSettings() {
     account.me().then(m => { if (m) { $('#acct-usage').textContent = `${m.used} of ${m.quota} answers used today${m.role === 'admin' ? ' · admin' : ''}`; showAdminLinks(m.role === 'admin'); } });
   } else renderProviders();
   renderLearner();
+  settingsTabs.refresh();
   if (!dlg.open) dlg.showModal();
 }
+// Settings as tabs: every section that starts with a heading becomes a tab.
+const settingsTabs = (() => {
+  const dlg = $('#settings-dlg'), head = dlg.querySelector('.dlg-head');
+  const nav = h('nav', { class: 'set-nav' }), panels = h('div', { class: 'set-panels' });
+  let panel = null;
+  for (const el of [...dlg.children]) {
+    if (el === head) continue;
+    const title = el.tagName === 'H4' ? el.textContent : el.firstElementChild?.tagName === 'H4' ? el.firstElementChild.textContent : null;
+    if (title || !panel) { panel = h('section', { class: 'set-panel' }); panel.dataset.title = title || 'General'; panels.append(panel); }
+    panel.append(el);
+  }
+  dlg.append(nav, panels);
+  dlg.classList.add('tabbed');
+  let current = null;
+  const show = t => {
+    current = t;
+    $$('.set-panel', panels).forEach(p => p.classList.toggle('hidden', p.dataset.title !== t));
+    $$('button', nav).forEach(b => b.classList.toggle('active', b.dataset.title === t));
+  };
+  return {
+    refresh() {
+      // A tab is hidden when everything in it is hidden (e.g. "AI models" for signed-in learners).
+      const visible = $$('.set-panel', panels).filter(p => [...p.children].some(c => !c.classList.contains('hidden')));
+      nav.replaceChildren(...visible.map(p => h('button', { type: 'button', 'data-title': p.dataset.title, onclick: () => show(p.dataset.title) }, p.dataset.title)));
+      show(visible.some(p => p.dataset.title === current) ? current : visible[0]?.dataset.title);
+    },
+  };
+})();
+
+// Writing focus: the toolbar and buttons step back while the pen is on the page.
+let focusTimer = null;
+$('#stage').addEventListener('pointerdown', () => { clearTimeout(focusTimer); $('#editor').classList.add('focus'); });
+for (const ev of ['pointerup', 'pointercancel']) $('#stage').addEventListener(ev, () => { clearTimeout(focusTimer); focusTimer = setTimeout(() => $('#editor').classList.remove('focus'), 1400); });
+
 $('#lib-settings').onclick = openSettings;
 $('#settings-btn').onclick = openSettings;
 $('#settings-done').onclick = () => $('#settings-dlg').close();
@@ -802,7 +837,7 @@ async function showDashboard(from) {
 
   if (!d.topicCount && !d.totalSecs && !d.handwriting.length) {
     body.replaceChildren(tiles, h('div', { class: 'card dash-empty' }, h('b', {}, 'Nothing here yet'),
-      'Open a notebook, write a question on the page and tap Start. Your topics, answers and time will show up here.'));
+      'Open a notebook, write a question on the page and tap Teach me. Your topics, answers and time will show up here.'));
     return;
   }
 

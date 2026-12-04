@@ -331,7 +331,8 @@ export class MagicWriter {
       const pts = op.pts;
       for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * s.k + MARGIN_X; pts[i + 1] = pts[i + 1] * s.k + top; }
       // Lines and boxes are drawn a bit faster than lettering, like a teacher sketching.
-      this.enqueue(s, pts, { size: (op.text ? 2.4 : op.thin ? 1.5 : 3) * Math.max(0.75, op.k), mul: op.text ? 1 : op.thin ? 2.6 : 1.6 });
+      const inkBlack = /sketch|drawing|picture|illustration|label/i.test(String(part.kind || '')) && !op.text;
+      this.enqueue(s, pts, { size: (op.text ? 2.4 : op.thin ? 1.3 : 2.6 * (op.weight || 1)) * Math.max(0.75, op.k), mul: op.text ? 1 : op.thin ? 2.6 : 1.6, ...(inkBlack ? { color: s.board ? '#f4f1e6' : '#24221e' } : {}) });
     }
     this.pause(s, 700);
     s.y = snap(s, top + dh + s.g.step * 0.6);
@@ -399,7 +400,7 @@ export class MagicWriter {
     this.pause(s, 600);
   }
 
-  // "Your turn" question in a box, inviting the learner to write an answer and tap Start.
+  // "Your turn" question in a box, inviting the learner to write an answer and tap Check answer.
   layoutCheck(s, part) {
     const text = String(part.text || part.question || '').trim();
     if (!text) return;
@@ -410,7 +411,7 @@ export class MagicWriter {
     const lines = this.layoutText(s, 'Your turn: ' + text, { xh: s.g.xh * 1.05, indent: 18 * s.k, color, size: 3 });
     const w = Math.max(...lines.map(l => l.w)) + 46 * s.k;
     this.enqueue(s, roughRect(MARGIN_X - 8, top, Math.min(w, RIGHT - MARGIN_X + 16), s.y - s.g.step * 0.55 - top), { color, size: 2.6, mul: 1.6 });
-    this.layoutText(s, 'Write your answer below, then tap Submit.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
+    this.layoutText(s, 'Write your answer below, then tap Check answer.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
     s.y += s.g.step * 1.5; // room to answer
     this.pause(s, 500);
   }
@@ -430,7 +431,7 @@ export class MagicWriter {
       this.enqueue(s, roughRect(MARGIN_X - 6, top, Math.min(w, RIGHT - MARGIN_X + 12), s.y - s.g.step * 0.62 - top), { color, size: 2.4, mul: 1.6 });
       s.y += s.g.step * 0.45;
     });
-    this.layoutText(s, 'Tap a choice, or write A or B and tap Start.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
+    this.layoutText(s, 'Tap a choice, or write A or B and tap Teach me.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
     this.pause(s, 500);
   }
 

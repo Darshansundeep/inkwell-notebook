@@ -61,7 +61,7 @@ async function callProvider(p, body) {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
-        model: p.model, max_tokens: Math.min(+body.max_tokens || 4096, 8192), stream: true, messages,
+        model: p.model, max_tokens: Math.min(+body.max_tokens || 12000, 16000), stream: true, messages,
         // The long teaching instructions are identical every time: cache them to cut cost.
         system: system ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : undefined,
         ...(body.temperature != null ? { temperature: body.temperature } : {}), ...extra,

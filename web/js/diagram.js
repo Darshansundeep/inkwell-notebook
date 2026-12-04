@@ -1,6 +1,7 @@
 // Lays out AI diagram specs (flowchart, mindmap, timeline, table) and turns them into
 // hand-drawn pen strokes: shapes first, then connectors, then labels.
 import { rand } from './util.js';
+import { parsePath, hatchPolygon } from './svgpath.js';
 
 const XH = 19; // x-height of diagram labels, page units
 
@@ -325,11 +326,12 @@ const num = (v, def = 0) => (Number.isFinite(+v) ? +v : def);
 // anchor points; the app draws it hand-sketched and puts labels on both sides with pointer lines.
 function sketch(hand, d, availW) {
   const W = Math.max(10, num(d.w ?? d.width, 100)), H = Math.max(10, num(d.h ?? d.height, 60));
-  const shapes = (d.shapes || d.parts || d.elements || []).slice(0, 40);
+  const shapes = (d.shapes || d.parts || d.elements || d.paths || []).slice(0, 160);
   const labels = (d.labels || d.callouts || []).slice(0, 10).map(l => ({ text: str(l.text ?? l.label ?? l.name), x: num(l.x ?? l.at?.[0]), y: num(l.y ?? l.at?.[1]) })).filter(l => l.text);
   if (!shapes.length) return null;
   const labelW = 210;
-  const drawW = Math.min(availW - (labels.length ? labelW * 2 + 60 : 0), 620);
+  const detailed = shapes.some(s => s.d);
+  const drawW = Math.min(availW - (labels.length ? labelW * 2 + 60 : 0), detailed ? 700 : 620);
   const k = drawW / W, ox = labels.length ? labelW + 30 : 0, oy = 0;
   const P = (x, y) => [ox + num(x) * k, oy + num(y) * k];
   const pts = s => {
@@ -338,26 +340,44 @@ function sketch(hand, d, availW) {
     return arr.map(([x, y]) => P(x, y));
   };
   const ops = [];
+  // Pen-and-ink shading inside a closed outline (page coordinates).
+  const shade = (poly, style) => {
+    const st = style === true ? 'hatch' : String(style || '').toLowerCase();
+    if (!st || st === 'none' || st === 'false') return;
+    const gap = st === 'dense' ? 4 : st === 'light' ? 11 : 7;
+    const angles = st === 'cross' ? [45, -45] : st === 'vertical' ? [90] : [45];
+    for (const a of angles) for (const l of hatchPolygon(poly, gap * Math.max(0.7, Math.min(1.4, k / 3)), a)) ops.push({ pts: l, phase: 2, thin: true });
+  };
+  const weight = s => Math.max(0.5, Math.min(3, num(s.w ?? s.weight ?? s.stroke, 1)));
   for (const s of shapes) {
-    const kind = String(s.shape || s.type || s.kind || '').toLowerCase();
+    const kind = String(s.shape || s.type || s.kind || (s.d ? 'path' : '')).toLowerCase();
+    if (kind === 'path' || s.d) {
+      for (const sub of parsePath(s.d, 1.6)) {
+        const p = [];
+        for (let i = 0; i < sub.pts.length; i += 2) { const [x, y] = P(sub.pts[i], sub.pts[i + 1]); p.push(x + rand(-0.25, 0.25), y + rand(-0.25, 0.25)); }
+        ops.push({ pts: p, phase: 1, weight: weight(s) });
+        if (s.fill && sub.closed) shade(p, s.fill);
+      }
+      continue;
+    }
     if (kind === 'circle' || kind === 'wheel') {
       const [cx, cy] = P(s.x ?? s.cx, s.y ?? s.cy), r = num(s.r ?? s.radius, 5) * k;
-      ops.push({ pts: roughEllipse(cx, cy, r, r), phase: 1 });
-      if (s.fill) ops.push(...hatchCircle(cx, cy, r));
+      ops.push({ pts: roughEllipse(cx, cy, r, r), phase: 1, weight: weight(s) });
+      if (s.fill) { const poly = []; for (let a = 0; a < 48; a++) poly.push(cx + Math.cos(a / 48 * 2 * Math.PI) * r, cy + Math.sin(a / 48 * 2 * Math.PI) * r); shade(poly, s.fill); }
     } else if (kind === 'ellipse' || kind === 'oval') {
       const [cx, cy] = P(s.x ?? s.cx, s.y ?? s.cy);
       ops.push({ pts: roughEllipse(cx, cy, num(s.rx, 8) * k, num(s.ry, 5) * k), phase: 1 });
     } else if (kind === 'rect' || kind === 'box' || kind === 'rectangle') {
       const [x, y] = P(s.x, s.y), w = num(s.w ?? s.width, 10) * k, h = num(s.h ?? s.height, 6) * k;
-      ops.push({ pts: roughRect(x, y, w, h), phase: 1 });
-      if (s.fill) ops.push(...hatchRect(x, y, w, h));
+      ops.push({ pts: roughRect(x, y, w, h), phase: 1, weight: weight(s) });
+      if (s.fill) shade([x, y, x + w, y, x + w, y + h, x, y + h], s.fill);
     } else if (kind === 'arc') {
       const [cx, cy] = P(s.x ?? s.cx, s.y ?? s.cy), r = num(s.r, 5) * k;
       const a0 = (num(s.from ?? s.start, 0) * Math.PI) / 180, a1 = (num(s.to ?? s.end, 180) * Math.PI) / 180, n = 24, p = [];
       for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n; p.push(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
       ops.push({ pts: p, phase: 1 });
     } else if (kind === 'polygon') {
-      const p = pts(s); if (p.length >= 3) ops.push({ pts: roughPoly(p, true, 0.4), phase: 1 });
+      const p = pts(s); if (p.length >= 3) { ops.push({ pts: roughPoly(p, true, 0.4), phase: 1, weight: weight(s) }); if (s.fill) shade(p.flat(), s.fill); }
     } else { // line / polyline / path
       const p = pts(s); if (p.length >= 2) ops.push({ pts: roughPoly(p, false, 0.5), phase: 1 });
     }

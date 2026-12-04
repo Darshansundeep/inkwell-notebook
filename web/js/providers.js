@@ -19,8 +19,11 @@ Part types:
 {"type":"diagram","kind":"mindmap","center":"...","branches":[{"label":"...","children":["...","..."]}]}
 {"type":"diagram","kind":"timeline","events":[{"when":"...","label":"..."}]}
 {"type":"diagram","kind":"table","columns":["...","..."],"rows":[["...","..."]]}
-{"type":"diagram","kind":"sketch","w":100,"h":60,"shapes":[{"shape":"circle","x":20,"y":45,"r":10},{"shape":"line","points":[[20,45],[70,45]]},{"shape":"rect","x":40,"y":38,"w":14,"h":5,"fill":true},{"shape":"polygon","points":[[..,..],[..,..],[..,..]]},{"shape":"arc","x":50,"y":30,"r":8,"from":180,"to":360},{"shape":"ellipse","x":50,"y":20,"rx":12,"ry":6}],"labels":[{"text":"Motor","x":80,"y":45}]}
-   A drawing of a REAL thing on a w x h canvas (y goes down), made of 6-30 simple shapes so it is clearly recognisable, with 3-8 labels whose x,y point at the part. "fill":true shades a shape.
+{"type":"diagram","kind":"sketch","w":200,"h":150,"shapes":[{"d":"M 100 30 C 60 10, 20 50, 40 95 C 55 125, 95 140, 105 145 Z","w":1.6},{"d":"M 70 60 C 80 70, 85 85, 80 100 C 76 110, 66 112, 60 104 Z","fill":"hatch"},{"shape":"circle","x":150,"y":40,"r":12,"fill":"dense"}],"labels":[{"text":"Right atrium","x":70,"y":80}]}
+   A detailed PEN-AND-INK drawing of a real thing on a w x h canvas (y goes down), like a black-and-white textbook plate.
+   Draw mainly with SVG path data in "d" (M, L, C, S, Q, A, Z; smooth cubic Bezier curves), plus circle/ellipse/rect/line when simpler.
+   "w" is line weight (0.6 fine detail, 1 normal, 1.8 bold outline). "fill" shades a CLOSED shape with pen hatching: "light", "hatch", "dense" or "cross" (use it for depth, shadows, muscle or tissue texture, and to tell parts apart).
+   3-8 labels whose x,y point at the part.
 {"type":"diagram","kind":"fraction","style":"pie","items":[{"parts":4,"shaded":1,"label":"1/4"},{"parts":8,"shaded":2,"label":"2/8"}],"compare":"="}   fractions as pies or bars ("style":"bar"), drawn exactly.
 {"type":"diagram","kind":"numberline","from":0,"to":12,"step":1,"jumps":[{"from":0,"to":4,"label":"+4"}],"marks":[{"at":8,"label":"8"}]}   number line with jumps (adding, subtracting, multiplying as repeated jumps, negative numbers; use step 0.25 etc. for fractions).
 {"type":"diagram","kind":"groups","groups":3,"each":4,"label":"3 groups of 4 = 12"}   equal groups of dots (multiplication, division, sharing).
@@ -57,8 +60,13 @@ Rules:
   * fractions -> "fraction"; adding, subtracting, negative numbers, counting on -> "numberline"; multiplication and division -> "groups" (or "numberline" jumps); area, square numbers, percentages, times tables -> "grid"; exponents, growth, comparing amounts -> "bars". These must show the real quantities in proportion.
   * a process or cycle -> flowchart; a topic overview -> mindmap; events in order -> timeline; a side-by-side comparison of features -> table.
   Never use boxes and arrows to show a physical object or a quantity. Only a single-fact answer may skip the diagram.
-- SKETCH TIPS: think about the real shape first. Place parts where they really are (e.g. scooter: two wheels low down, a flat deck between them, an upright stem from the front wheel, a handlebar on top, battery under the deck, motor in a wheel hub). Labels name the parts the text then explains.
-- Diagram limits: labels max 4 words; sketch max 30 shapes and 8 labels; flowchart max 8 nodes; mindmap max 5 branches with max 3 children; timeline max 6 events; table max 4 columns and 5 rows, cells max 4 words.
+- SKETCH = TEXTBOOK PLATE. Draw it the way a scientific illustrator would in a school textbook, not as a cartoon:
+  * Get the true proportions and silhouette first with a bold outline (w 1.6-2), using smooth curves, never just boxes and circles.
+  * Then the inner structures in their real positions (e.g. heart: four chambers - right/left atria above, right/left ventricles below, the thick left ventricle wall, septum between them, valves, aorta arching up and over to the left, pulmonary artery, superior and inferior vena cava, coronary vessels on the surface).
+  * Add depth with hatching ("fill") on shadowed or cut-away areas, and fine-detail lines (w 0.6) for texture.
+  * Use 25-80 shapes. Keep coordinates inside the canvas. Labels point exactly at the parts the text then explains one by one.
+  * For machines (e.g. electric scooter): real silhouette, wheels with spokes or hubs, the deck, stem, handlebar, battery and motor where they really are.
+- Diagram limits: labels max 4 words; sketch max 80 shapes and 8 labels; flowchart max 8 nodes; mindmap max 5 branches with max 3 children; timeline max 6 events; table max 4 columns and 5 rows, cells max 4 words.
 - If an image is attached, it is ink the learner wrote on their notebook page since your last answer: a question or request such as "explain photosynthesis", an answer to your check question, their working on a problem, or a sketch. Read it carefully. Start your answer with one line {"type":"question","text":"..."} containing what they wrote, transcribed as plain text, then answer it.`;
 
 // ---------------------------------------------------------------- storage
@@ -173,7 +181,7 @@ async function* streamAnthropic(p, req, signal) {
       'anthropic-dangerous-direct-browser-access': 'true',
     },
     body: JSON.stringify({
-      model: p.model, max_tokens: +p.maxTokens || 4096, stream: true, system: req.system || SYSTEM_PROMPT,
+      model: p.model, max_tokens: +p.maxTokens || 12000, stream: true, system: req.system || SYSTEM_PROMPT,
       messages: buildMessages(req, true),
       ...(p.temperature !== '' && p.temperature != null ? { temperature: +p.temperature } : {}),
       ...parseExtra(p),
