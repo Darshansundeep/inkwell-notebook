@@ -27,6 +27,19 @@ On phones the AI writes at double size so it stays readable.
 When a new release is published, the app shows **"A new version is ready · Update now"**. You can also check in
 **Settings → About → Check for updates**.
 
+## Self-host on the DGX Spark (private)
+
+```bash
+deploy/deploy-spark.sh            # ssh host "gx10" by default
+```
+
+Copies the app to `~/inkwell` on the Spark, runs it as a systemd user service on `127.0.0.1:8790`, and publishes
+it with `tailscale serve` at `https://<spark>.<tailnet>.ts.net/`, reachable only from devices signed in to your
+Tailscale account. If a vLLM (OpenAI-compatible) server is running on the Spark's port 8000, it is published on the
+same address under `/v1`, so the model's Base URL in the app is `https://<spark>.<tailnet>.ts.net/v1`
+(same origin: no CORS or https setup needed). One-time setup on the Spark: `sudo tailscale set --operator=$USER`.
+On the iPad: install the Tailscale app and sign in to the same account.
+
 ## Publish a release
 
 Publishing a GitHub Release deploys that version to GitHub Pages and attaches a zip of the app to the release:

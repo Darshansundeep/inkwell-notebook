@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const PORT = +(process.env.PORT || 8790);
+const HOST = process.env.HOST || '0.0.0.0'; // the Spark deploy uses 127.0.0.1 behind tailscale serve
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json',
@@ -28,7 +29,7 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(data);
   });
-}).listen(PORT, '0.0.0.0', () => {
+}).listen(PORT, HOST, () => {
   const ips = Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
   console.log('\n  Inkwell (local test server)\n');
   console.log(`  On this Mac:   http://localhost:${PORT}`);
