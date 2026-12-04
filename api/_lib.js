@@ -8,6 +8,10 @@ const supa = () => env('SUPABASE_URL').replace(/\/+$/, '');
 const service = () => env('SUPABASE_SERVICE_ROLE_KEY');
 const anon = () => env('SUPABASE_ANON_KEY');
 
+// Supabase has two key styles: legacy JWT keys (anon / service_role) and newer sb_publishable_ / sb_secret_
+// keys. The newer ones go only in the apikey header; JWTs also go in Authorization.
+const keyHeaders = key => (key.startsWith('eyJ') ? { apikey: key, authorization: `Bearer ${key}` } : { apikey: key });
+
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -37,7 +41,7 @@ export function checkConfig() {
 export async function db(path, { method = 'GET', body, prefer, headers = {} } = {}) {
   const res = await fetch(`${supa()}/rest/v1/${path}`, {
     method,
-    headers: { apikey: service(), authorization: `Bearer ${service()}`, 'content-type': 'application/json', ...(prefer ? { prefer } : {}), ...headers },
+    headers: { ...keyHeaders(service()), 'content-type': 'application/json', ...(prefer ? { prefer } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -48,7 +52,7 @@ export const rpc = (fn, args = {}) => db(`rpc/${fn}`, { method: 'POST', body: ar
 
 export async function dbCount(path) {
   const res = await fetch(`${supa()}/rest/v1/${path}`, {
-    method: 'HEAD', headers: { apikey: service(), authorization: `Bearer ${service()}`, prefer: 'count=exact' },
+    method: 'HEAD', headers: { ...keyHeaders(service()), prefer: 'count=exact' },
   });
   return +(res.headers.get('content-range') || '*/0').split('/')[1] || 0;
 }
@@ -61,7 +65,7 @@ export async function authApi(path, { method = 'POST', body, token, admin = fals
   const key = admin ? service() : anon();
   const res = await fetch(`${supa()}/auth/v1/${path}`, {
     method,
-    headers: { apikey: key, authorization: `Bearer ${token || key}`, 'content-type': 'application/json' },
+    headers: { ...keyHeaders(key), ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
