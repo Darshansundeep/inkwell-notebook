@@ -102,6 +102,16 @@ Use **Test** next to each model to check it.
   slow, normal, fast or instant. **Skip animation** finishes instantly.
 - **Handwriting styles:** Felix, School print, Elfin, Rounded print, Neat slanted, Allure, Classic cursive,
   Engineer's print (Settings shows a preview of each).
+- **Practice loop:** every lesson ends with a boxed **"Your turn"** question. Write the answer below it and tap
+  Start: a correct answer gets a green tick, stars, confetti and warm praise; a partly right or wrong answer gets
+  kind encouragement and the right explanation. Then a slightly harder question or a suggestion of what to learn
+  next. Correct answers earn stars.
+- **Handwriting check:** write a few words and ask "how is my handwriting?" for a teacher-style mark out of 10
+  with what's good and 1–2 tips.
+- **My learning** (library or ⋯ menu): time spent (today, week, total, last 14 days), topics learned by subject
+  with a proficiency level (New, Learning, Good, Mastered) from the "Your turn" answers, answers right, stars, day
+  streak, handwriting scores and recent activity. Tap a topic to open the page where it was learned. Time counts
+  while a notebook is open and in use.
 - **Settings:** handwriting style, writing speed, AI ink colour, read aloud.
 - **Export:** page as PNG, notebook as PDF (via the print sheet).
 

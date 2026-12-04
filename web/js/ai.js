@@ -4,8 +4,9 @@
 import { PAGE_W, PAGE_H, MARGIN_X, makeStroke, templateGrid } from './ink.js';
 import { learnerContext, memories, profile } from './profile.js';
 import { loadHand } from './handwriting.js';
-import { layoutDiagram } from './diagram.js';
+import { layoutDiagram, roughLine, roughPoly, roughRect, roughEllipse, roughStar } from './diagram.js';
 import { settings, rand } from './util.js';
+import { learnlog } from './learnlog.js';
 import { streamText, PartParser, explainFetchError, SYSTEM_PROMPT } from './providers.js';
 
 const RIGHT = PAGE_W - 96;
@@ -22,6 +23,11 @@ function pace() {
   const level = profile.get()?.level || 'basics';
   if (sp === 'auto') return { speed: AGE_SPEED[level] || 950, pause: AGE_PAUSE[level] || 1 };
   return { speed: SPEEDS[sp] || SPEEDS.normal, pause: sp === 'fast' ? 0.3 : sp === 'normal' ? 0.6 : 1 };
+}
+
+export function verdict(part) {
+  const r = String(part.result || part.verdict || '').toLowerCase();
+  return /part|almost|close|half/.test(r) ? 'partly' : /wrong|incorrect|not|no\b|false/.test(r) ? 'wrong' : 'correct';
 }
 
 const snap = (s, y) => s.g.top + Math.max(0, Math.ceil((y - s.g.top) / s.g.step)) * s.g.step;
@@ -85,11 +91,34 @@ export class MagicWriter {
       if (t === 'question' && !s.question) s.question = String(p.text || '').slice(0, 300);
       if (t === 'memory') memories.add(p.note || p.text, 'ai');
     }
+    this.record(parts, page, s);
     const plan = this.fit(s, parts, { startY, base, phoneK, pageEmpty: !bottom });
     if (plan) { s.queue = plan.queue; s.k = plan.k; }
     if (s.queue.length) this.app.aiStatus(`Writing · ${provider?.model || ''}`);
     s.done = true;
     if (!s.queue.length && !s.cur) this.finish();
+  }
+
+  // Adds what happened to the learning history (dashboard).
+  record(parts, page, s) {
+    const where = { notebookId: page.notebookId, pageId: page.id };
+    const last = () => { try { return JSON.parse(localStorage.getItem('inkwell.lastTopic') || 'null'); } catch { return null; } };
+    for (const p of parts) {
+      const t = String(p.type || '').toLowerCase();
+      if (t === 'heading' || t === 'title') {
+        const topic = String(p.topic || p.text || '').slice(0, 80), subject = String(p.subject || 'General').slice(0, 40);
+        if (!topic) continue;
+        localStorage.setItem('inkwell.lastTopic', JSON.stringify({ topic, subject }));
+        learnlog.add({ kind: 'lesson', topic, subject, question: s.question || '', ...where });
+      } else if (t === 'feedback' || t === 'verdict') {
+        const prev = last();
+        const result = verdict(p);
+        learnlog.add({ kind: 'answer', result, topic: String(p.topic || prev?.topic || s.question || 'Practice').slice(0, 80), subject: p.subject || prev?.subject || 'General', ...where });
+        if (result === 'correct') this.app.addStar?.();
+      } else if ((t === 'score' || t === 'grade') && (!p.label || /writ/i.test(p.label))) {
+        learnlog.add({ kind: 'handwriting', score: +p.value || +p.score || 0, max: +p.max || +p.out_of || 10, ...where });
+      }
+    }
   }
 
   // ---------------------------------------------------------------- one-page planning
@@ -179,6 +208,9 @@ export class MagicWriter {
   layoutPart(s, part) {
     const type = String(part.type || '').toLowerCase();
     if (type === 'memory' || type === 'question') return;
+    if (type === 'feedback' || type === 'verdict') return this.layoutFeedback(s, part);
+    if (type === 'score' || type === 'grade') return this.layoutScore(s, part);
+    if (type === 'check' || type === 'quiz') return this.layoutCheck(s, part);
     if (type === 'diagram' || part.kind) return this.layoutDiagram(s, part);
     const text = String(part.text ?? part.content ?? '').trim();
     if (!text) return;
@@ -224,6 +256,84 @@ export class MagicWriter {
     s.y = snap(s, top + dh + s.g.step * 0.6);
   }
 
+  // ---------------------------------------------------------------- marking: feedback, scores, "your turn"
+
+  ink(s, name) {
+    const board = { green: '#7fd99a', orange: '#f5b25c', red: '#ff8f84', gold: '#f6d96b', purple: '#d9b8ff', grey: '#a9b5ad' };
+    const paper = { green: '#1f8a4c', orange: '#e2781c', red: '#d1352b', gold: '#e0a800', purple: '#7b3fbf', grey: '#8a857b' };
+    return (s.board ? board : paper)[name];
+  }
+
+  // A big tick (or cross) with stars, then warm words beside it.
+  layoutFeedback(s, part) {
+    const kind = verdict(part);
+    const color = this.ink(s, kind === 'correct' ? 'green' : kind === 'partly' ? 'orange' : 'red');
+    const H = s.g.step * 1.5, top = s.y - s.g.step * 0.85, x = MARGIN_X;
+    if (kind === 'correct') s.queue.push({ type: 'celebrate' });
+    if (kind === 'wrong') {
+      this.enqueue(s, roughLine(x + H * 0.15, top + H * 0.15, x + H * 0.85, top + H * 0.85, 0.5), { color, size: 4.2, mul: 1.4 });
+      this.enqueue(s, roughLine(x + H * 0.85, top + H * 0.15, x + H * 0.15, top + H * 0.85, 0.5), { color, size: 4.2, mul: 1.4 });
+    } else {
+      const k = kind === 'partly' ? 0.75 : 1;
+      this.enqueue(s, roughPoly([[x + H * 0.08, top + H * 0.55], [x + H * 0.38, top + H * 0.9 * k + H * 0.1 * (1 - k)], [x + H, top + H * (1 - k) * 0.5]], false, 0.4), { color, size: 4.6, mul: 1.4 });
+    }
+    let tx = x + H + 24 * s.k;
+    if (kind === 'correct') {
+      const sr = s.g.step * 0.32;
+      for (let i = 0; i < 3; i++) this.enqueue(s, roughStar(tx + sr + i * sr * 2.4, top + sr * (i === 1 ? 0.6 : 1.3), sr * (i === 1 ? 1.15 : 0.9)), { color: this.ink(s, 'gold'), size: 3, mul: 1.6 });
+      tx += sr * 7.8;
+    }
+    this.pause(s, 400);
+    const text = String(part.text || part.message || (kind === 'correct' ? 'Well done!' : 'Good try!')).trim();
+    s.queue.push({ type: 'say', text });
+    const y0 = s.y;
+    this.layoutText(s, text, { xh: s.g.hxh * 0.92, indent: tx - MARGIN_X, color, size: 3.2 });
+    s.y = Math.max(s.y, snap(s, top + H + s.g.step * 0.2), y0 + s.g.step);
+    this.pause(s, 600);
+  }
+
+  // A teacher's circled mark like 8/10, with gold stars and a label.
+  layoutScore(s, part) {
+    const max = +part.max || +part.out_of || 10;
+    const value = Math.max(0, Math.min(max, Math.round((+part.value || +part.score || 0) * 10) / 10));
+    const red = this.ink(s, 'red');
+    const rx = 92 * s.k, ry = 58 * s.k, cx = MARGIN_X + rx + 4, top = s.y - s.g.step * 0.6, cy = top + ry;
+    const label = `${value}/${max}`;
+    const sc = s.hand.scale(s.g.hxh * 1.05);
+    for (const st of s.hand.line(label, cx - s.hand.measure(label, sc) / 2, cy + s.g.hxh * 0.5, sc, { jitter: 0.5 })) this.enqueue(s, st, { color: red, size: 3.6 });
+    this.enqueue(s, roughEllipse(cx, cy, rx, ry), { color: red, size: 3.4, mul: 1.6 });
+    this.pause(s, 300);
+    const lx = cx + rx + 36 * s.k;
+    if (part.label) {
+      const lsc = s.hand.scale(s.g.hxh * 0.9);
+      for (const st of s.hand.line(s.hand.normalize(String(part.label)), lx, cy - 6 * s.k, lsc)) this.enqueue(s, st, { color: s.color, size: 3 });
+    }
+    const n = Math.round((value / max) * 5), sr = 15 * s.k;
+    for (let i = 0; i < 5; i++) {
+      const st = roughStar(lx + sr + i * sr * 2.5, cy + 34 * s.k, sr);
+      this.enqueue(s, st, { color: i < n ? this.ink(s, 'gold') : this.ink(s, 'grey'), size: i < n ? 3.2 : 1.8, mul: 1.6 });
+    }
+    s.queue.push({ type: 'say', text: `${part.label ? part.label + ': ' : ''}${value} out of ${max}` });
+    s.y = snap(s, top + ry * 2 + s.g.step * 0.7);
+    this.pause(s, 600);
+  }
+
+  // "Your turn" question in a box, inviting the learner to write an answer and tap Start.
+  layoutCheck(s, part) {
+    const text = String(part.text || part.question || '').trim();
+    if (!text) return;
+    const color = this.ink(s, 'purple');
+    s.y = snap(s, s.y + s.g.step * 0.3);
+    const top = s.y - s.g.step * 0.95;
+    s.queue.push({ type: 'say', text: 'Your turn. ' + text });
+    const lines = this.layoutText(s, 'Your turn: ' + text, { xh: s.g.xh * 1.05, indent: 18 * s.k, color, size: 3 });
+    const w = Math.max(...lines.map(l => l.w)) + 46 * s.k;
+    this.enqueue(s, roughRect(MARGIN_X - 8, top, Math.min(w, RIGHT - MARGIN_X + 16), s.y - s.g.step * 0.55 - top), { color, size: 2.6, mul: 1.6 });
+    this.layoutText(s, 'Write your answer below, then tap Start.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
+    s.y += s.g.step * 1.5; // room to answer
+    this.pause(s, 500);
+  }
+
   // ---------------------------------------------------------------- animation
 
   loop() {
@@ -253,6 +363,7 @@ export class MagicWriter {
           return;
         }
         if (next.type === 'say') { this.app.narrate(next.text); continue; }
+        if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } continue; }
         if (next.type === 'pause') {
           if (s.instant) continue;
           s.pauseLeft = next.ms * s.pace.pause;

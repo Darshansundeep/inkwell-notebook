@@ -6,6 +6,7 @@ import { store } from './store.js';
 import { Editor } from './editor.js';
 import { MagicWriter } from './ai.js';
 import { loadHand } from './handwriting.js';
+import { learnlog, summary, fmtDuration } from './learnlog.js';
 import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds } from './ink.js';
 
 const TEMPLATES = [
@@ -72,6 +73,7 @@ async function showLibrary() {
   await flushSave();
   app.nb = null;
   $('#editor').classList.add('hidden');
+  $('#dashboard').classList.add('hidden');
   $('#library').classList.remove('hidden');
   const grid = $('#nb-grid');
   grid.replaceChildren(h('div', { class: 'nb-card' },
@@ -165,6 +167,7 @@ async function openNotebook(id) {
   app.pages = new Map();
   localStorage.setItem('inkwell.last', id);
   $('#library').classList.add('hidden');
+  $('#dashboard').classList.add('hidden');
   $('#editor').classList.remove('hidden');
   $('#nb-title').textContent = nb.title;
   closePops();
@@ -358,6 +361,7 @@ $('#more-menu').addEventListener('click', async e => {
   if (!act) return;
   closePops();
   if (act === 'type') openTypeDialog();
+  else if (act === 'learning') showDashboard('editor');
   else if (act === 'png') exportPNG();
   else if (act === 'pdf') exportPDF();
   else if (act === 'clear') {
@@ -692,6 +696,165 @@ $('#finger-btn').onclick = () => {
   toast(mode === 'draw' ? 'Fingers draw. Use two fingers to scroll and zoom.' : 'Fingers scroll and zoom. Draw with your stylus.');
 };
 renderFingerBtn();
+
+// ---------------------------------------------------------------- learning dashboard
+
+let dashFrom = 'library';
+async function showDashboard(from) {
+  dashFrom = from;
+  closePops();
+  if (from === 'editor') { writer.stop(); editor.clearSelection(); await flushSave(); }
+  $('#library').classList.add('hidden');
+  $('#editor').classList.add('hidden');
+  $('#dashboard').classList.remove('hidden');
+  const p = profile.get();
+  $('#dash-sub').textContent = p?.name ? `${p.name}'s progress` : 'Your progress';
+  const d = await summary();
+  const body = $('#dash-body');
+  const pct = d.answers ? Math.round((d.right / d.answers) * 100) : 0;
+  const subjectNames = Object.keys(d.subjects);
+
+  const tiles = h('div', { class: 'dash-tiles' },
+    tile('Time this week', fmtDuration(d.weekSecs), `Today ${fmtDuration(d.todaySecs)} · Total ${fmtDuration(d.totalSecs)}`),
+    tile('Topics learned', String(d.topicCount), subjectNames.length ? `in ${subjectNames.length} subject${subjectNames.length === 1 ? '' : 's'}` : 'Ask a question to start'),
+    tile('Answers right', d.answers ? `${d.right} / ${d.answers}` : '–', d.answers ? `${pct}% correct` : 'Answer a "Your turn" question'),
+    tile('Stars', `★ ${d.stars}`, d.streak ? `${d.streak}-day streak` : 'Learn today to start a streak'));
+
+  if (!d.topicCount && !d.totalSecs && !d.handwriting.length) {
+    body.replaceChildren(tiles, h('div', { class: 'card dash-empty' }, h('b', {}, 'Nothing here yet'),
+      'Open a notebook, write a question on the page and tap Start. Your topics, answers and time will show up here.'));
+    return;
+  }
+
+  const timeCard = h('div', { class: 'card' }, h('h3', {}, 'Minutes learning, last 14 days'),
+    h('p', { class: 'card-sub' }, `${fmtDuration(d.weekSecs)} this week`));
+  const topicsCard = h('div', { class: 'card' }, h('h3', {}, 'Topics'),
+    h('p', { class: 'card-sub' }, 'Proficiency comes from your answers to "Your turn" questions. Tap a topic to open its page.'));
+  for (const [subject, list] of Object.entries(d.subjects)) {
+    topicsCard.append(h('div', { class: 'subject' }, subject));
+    for (const t of list) {
+      const detail = t.attempts ? `${t.correct} of ${t.attempts} answer${t.attempts === 1 ? '' : 's'} right` : 'Not checked yet';
+      topicsCard.append(h('button', { class: 'topic', onclick: () => openTopic(t) },
+        h('b', {}, t.name),
+        h('span', { class: 'level ' + t.level }, t.level),
+        h('small', {}, `Learned ${fmtDate(t.first)} · ${detail}`),
+        h('span', { class: 'meter', title: `${Math.round(t.mastery * 100)}%` }, h('i', { style: { width: `${Math.round(t.mastery * 100)}%` } }))));
+    }
+  }
+  if (!subjectNames.length) topicsCard.append(h('p', { class: 'hint' }, 'No topics yet.'));
+
+  const side = h('div', {});
+  if (d.handwriting.length) {
+    const last = d.handwriting[d.handwriting.length - 1];
+    const hw = h('div', { class: 'card' }, h('h3', {}, 'Handwriting'),
+      h('p', { class: 'card-sub' }, 'Ask "how is my handwriting?" to get a new score'),
+      h('div', { class: 'hw-latest' }, h('b', {}, `${last.score}/${last.max}`), h('span', { class: 'hint' }, `latest · ${fmtDate(last.at)}`)));
+    side.append(hw);
+    requestAnimationFrame(() => hw.append(columns(hw, d.handwriting.map(x => ({ value: Math.round((x.score / x.max) * 10 * 10) / 10, label: fmtDate(x.at), tip: `${x.score}/${x.max} · ${fmtDate(x.at)}` })), 10, 120)));
+  }
+  const recent = h('ul', { class: 'recent' }, ...d.recent.map(e => h('li', {},
+    h('span', {}, e.kind === 'lesson' ? `Learned ${e.topic}${e.subject && e.subject !== 'General' ? ` (${e.subject})` : ''}`
+      : e.kind === 'answer' ? `Answered a question on ${e.topic}: ${e.result === 'correct' ? 'right ✓' : e.result === 'partly' ? 'partly right' : 'not yet'}`
+      : `Handwriting scored ${e.score}/${e.max}`),
+    h('small', {}, fmtDate(e.at)))));
+  side.append(h('div', { class: 'card' }, h('h3', {}, 'Recent activity'), d.recent.length ? recent : h('p', { class: 'hint' }, 'Nothing yet.')));
+
+  body.replaceChildren(tiles, timeCard, h('div', { class: 'dash-cols' }, topicsCard, side));
+  const days = d.days.map((x, i) => ({ value: x.minutes, label: x.date.toLocaleDateString([], { weekday: 'narrow' }) + ' ' + x.date.getDate(), tip: `${x.minutes} min · ${x.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`, today: i === d.days.length - 1 }));
+  timeCard.append(columns(timeCard, days, null, 180));
+}
+
+function tile(label, value, sub) {
+  return h('div', { class: 'tile' }, h('span', {}, label), h('b', {}, value), h('small', {}, sub));
+}
+
+// A single-series column chart: thin columns with rounded tops, hairline grid, tooltip on hover/tap.
+function columns(container, data, fixedMax, height) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const W = Math.max(260, container.clientWidth - 40), H = height, padL = 30, padB = 22, padT = 8;
+  const plotW = W - padL, plotH = H - padB - padT;
+  const raw = Math.max(1, ...data.map(d => d.value));
+  const max = fixedMax || [4, 10, 20, 30, 40, 60, 90, 120, 180, 240].find(m => m >= raw) || Math.ceil(raw / 120) * 120;
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'chart');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', data.map(d => `${d.tip}`).join('; '));
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.appendChild(e); return e; };
+  for (const v of [0, max / 2, max]) {
+    const y = padT + plotH - (v / max) * plotH;
+    el('line', { x1: padL, x2: W, y1: y, y2: y, class: 'grid' });
+    const t = el('text', { x: padL - 6, y: y + 4, 'text-anchor': 'end', class: 'axis' }); t.textContent = Math.round(v * 10) / 10;
+  }
+  const band = plotW / data.length, bw = Math.min(24, band * 0.62);
+  const tip = $('#dash-tip');
+  const narrow = band < 34;
+  data.forEach((d, i) => {
+    const x = padL + band * i + (band - bw) / 2, hgt = (d.value / max) * plotH, y = padT + plotH - hgt;
+    if (hgt > 0) {
+      const r = Math.min(4, hgt, bw / 2); // 4px rounded top, square at the baseline
+      el('path', { class: 'bar' + (d.today ? ' today' : ''), d: `M${x},${y + hgt} V${y + r} Q${x},${y} ${x + r},${y} H${x + bw - r} Q${x + bw},${y} ${x + bw},${y + r} V${y + hgt} Z` });
+    }
+    if (!narrow || i % 2 === data.length % 2 || d.today) {
+      const t = el('text', { x: padL + band * i + band / 2, y: H - 6, 'text-anchor': 'middle', class: 'axis' }); t.textContent = d.label;
+    }
+    const hit = el('rect', { x: padL + band * i, y: padT, width: band, height: plotH, class: 'hit' });
+    const show = () => {
+      const b = hit.getBoundingClientRect();
+      tip.textContent = d.tip;
+      tip.style.left = b.left + b.width / 2 + 'px';
+      tip.style.top = (svg.getBoundingClientRect().top + (y / H) * svg.getBoundingClientRect().height) + 'px';
+      tip.classList.remove('hidden');
+    };
+    hit.addEventListener('pointerenter', show);
+    hit.addEventListener('pointerdown', show);
+    hit.addEventListener('pointerleave', () => tip.classList.add('hidden'));
+  });
+  return svg;
+}
+
+async function openTopic(t) {
+  if (!t.notebookId) return;
+  const nb = await store.getNotebook(t.notebookId);
+  if (!nb) return toast('That notebook was deleted.');
+  $('#dashboard').classList.add('hidden');
+  await openNotebook(nb.id);
+  const i = nb.pageIds.indexOf(t.pageId);
+  if (i >= 0) await goToPage(i);
+}
+
+$('#dash-btn').onclick = () => showDashboard('library');
+$('#dash-back').onclick = () => {
+  $('#dashboard').classList.add('hidden');
+  $('#dash-tip').classList.add('hidden');
+  if (dashFrom === 'editor' && app.nb) $('#editor').classList.remove('hidden'); else showLibrary();
+};
+
+// Time spent learning: counts while a notebook is open and the learner is active (or the AI is writing).
+let lastActive = Date.now();
+for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true, capture: true });
+setInterval(() => {
+  if (document.hidden || $('#editor').classList.contains('hidden')) return;
+  if (!writer.busy && Date.now() - lastActive > 120000) return;
+  learnlog.addTime(15);
+}, 15000);
+
+// Stars and a little celebration for correct answers.
+app.addStar = () => {
+  const n = learnlog.addStar();
+  setTimeout(() => toast(`★ +1 star! You have ${n} star${n === 1 ? '' : 's'} now.`, 3500), 1200);
+};
+app.celebrate = () => {
+  const box = h('div', { class: 'confetti' });
+  const colors = ['#2f5bd3', '#1f8a4c', '#e0a800', '#d1352b', '#7b3fbf', '#e2781c'];
+  for (let i = 0; i < 60; i++) {
+    const piece = h('i', { style: { left: `${Math.random() * 100}%`, background: colors[i % colors.length], animationDelay: `${Math.random() * 0.5}s` } });
+    piece.style.setProperty('--dx', `${(Math.random() - 0.5) * 240}px`);
+    piece.style.setProperty('--rot', `${Math.random() * 720 - 360}deg`);
+    box.append(piece);
+  }
+  document.body.append(box);
+  setTimeout(() => box.remove(), 3200);
+};
 
 // ---------------------------------------------------------------- learner profile & memories
 

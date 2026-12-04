@@ -6,7 +6,7 @@ const XH = 19; // x-height of diagram labels, page units
 
 // ---------------------------------------------------------------- rough primitives
 
-function roughLine(x1, y1, x2, y2, bow = 1) {
+export function roughLine(x1, y1, x2, y2, bow = 1) {
   const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
   const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
   const o0 = rand(-1, 2.5), o1 = rand(-1, 3.5);
@@ -20,7 +20,7 @@ function roughLine(x1, y1, x2, y2, bow = 1) {
   return pts;
 }
 
-function roughPoly(points, closed = false, bow = 0.6) {
+export function roughPoly(points, closed = false, bow = 0.6) {
   const out = [];
   const pts = closed ? [...points, points[0]] : points;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -31,7 +31,7 @@ function roughPoly(points, closed = false, bow = 0.6) {
   return out;
 }
 
-function roughRect(x, y, w, h) {
+export function roughRect(x, y, w, h) {
   const j = () => rand(-2, 2);
   const c = [[x + j(), y + j()], [x + w + j(), y + j()], [x + w + j(), y + h + j()], [x + j(), y + h + j()]];
   const pts = roughPoly(c, true);
@@ -40,7 +40,7 @@ function roughRect(x, y, w, h) {
   return pts;
 }
 
-function roughEllipse(cx, cy, rx, ry) {
+export function roughEllipse(cx, cy, rx, ry) {
   const n = Math.max(28, Math.ceil((rx + ry) / 6));
   const a0 = rand(0, Math.PI * 2), extra = rand(0.2, 0.45), wob = rand(-0.04, 0.04);
   const total = Math.round(n * (1 + extra / (Math.PI * 2)));
@@ -300,4 +300,14 @@ export function layoutDiagram(hand, part, availW) {
   }
   ops.sort((a, b) => a.phase - b.phase);
   return { ops, w, h: (y1 - y0) * k };
+}
+
+// A five-pointed star outline centred on (cx, cy), drawn in one stroke.
+export function roughStar(cx, cy, r) {
+  const pts = [];
+  for (let i = 0; i <= 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = (i % 2 ? r * 0.45 : r) * rand(0.94, 1.06);
+    pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+  }
+  return roughPoly(pts, false, 0.2);
 }
