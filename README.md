@@ -104,6 +104,10 @@ Use **Test** next to each model to check it.
   itself stroke by stroke* (no pen), or *Write with a pen shown* (a slim stylus).
 - **Handwriting styles:** Felix, School print, Elfin, Rounded print, Neat slanted, Allure, Classic cursive,
   Engineer's print (Settings shows a preview of each).
+- **Real visuals:** objects and machines are drawn as labelled sketches (e.g. an electric scooter with its wheels,
+  deck, battery, motor and handlebar labelled), and maths is drawn to exact proportion: fraction pies and bars,
+  number lines with jumps, groups of dots, square grids (area, squares, percent) and proportional bars
+  (exponents, growth). Boxes-and-arrows are kept for processes.
 - **Practice loop:** every lesson ends with a boxed **"Your turn"** question. Write the answer below it and tap
   Start: a correct answer gets a green tick, stars, confetti and warm praise; a partly right or wrong answer gets
   kind encouragement and the right explanation. Then a slightly harder question or a suggestion of what to learn

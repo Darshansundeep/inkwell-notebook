@@ -331,7 +331,7 @@ export class MagicWriter {
       const pts = op.pts;
       for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * s.k + MARGIN_X; pts[i + 1] = pts[i + 1] * s.k + top; }
       // Lines and boxes are drawn a bit faster than lettering, like a teacher sketching.
-      this.enqueue(s, pts, { size: (op.text ? 2.4 : 3) * Math.max(0.75, op.k), mul: op.text ? 1 : 1.6 });
+      this.enqueue(s, pts, { size: (op.text ? 2.4 : op.thin ? 1.5 : 3) * Math.max(0.75, op.k), mul: op.text ? 1 : op.thin ? 2.6 : 1.6 });
     }
     this.pause(s, 700);
     s.y = snap(s, top + dh + s.g.step * 0.6);

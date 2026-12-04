@@ -279,12 +279,247 @@ function table(hand, d, availW) {
 
 // ---------------------------------------------------------------- entry
 
-const KINDS = { flowchart, flow: flowchart, process: flowchart, cycle: flowchart, mindmap, mind_map: mindmap, timeline, table, comparison: table };
+// ---------------------------------------------------------------- real visuals: shading helpers
+
+// Diagonal hatching inside a rectangle (a hand-shaded fill).
+function hatchRect(x, y, w, h, gap = 9) {
+  const ops = [];
+  for (let c = gap; c < w + h; c += gap) {
+    const u1 = Math.max(0, c - h), u2 = Math.min(w, c);
+    if (u2 - u1 < 2) continue;
+    ops.push({ pts: roughLine(x + u1, y + (c - u1), x + u2, y + (c - u2), 0.15), phase: 2, thin: true });
+  }
+  return ops;
+}
+// Shading inside a pie slice: concentric arcs.
+function hatchSector(cx, cy, r, a0, a1, gap = 7) {
+  const ops = [];
+  for (let rr = gap; rr < r - 3; rr += gap) {
+    const n = Math.max(3, Math.ceil(((a1 - a0) * rr) / 10)), pts = [];
+    for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n; pts.push(cx + Math.cos(a) * rr + rand(-0.4, 0.4), cy + Math.sin(a) * rr + rand(-0.4, 0.4)); }
+    ops.push({ pts, phase: 2, thin: true });
+  }
+  return ops;
+}
+function hatchCircle(cx, cy, r, gap = 8) {
+  const ops = [];
+  for (let d = -r + gap; d < r; d += gap) {
+    // 45-degree chords
+    const half = Math.sqrt(Math.max(0, r * r - d * d));
+    const ux = Math.SQRT1_2, uy = -Math.SQRT1_2, nx = Math.SQRT1_2, ny = Math.SQRT1_2;
+    const mx = cx + nx * d, my = cy + ny * d;
+    ops.push({ pts: roughLine(mx - ux * half, my - uy * half, mx + ux * half, my + uy * half, 0.15), phase: 2, thin: true });
+  }
+  return ops;
+}
+const fmtNum = v => {
+  if (Number.isInteger(v)) return String(v);
+  for (let d = 2; d <= 12; d++) { const n = Math.round(v * d); if (Math.abs(n / d - v) < 1e-6) return `${n}/${d}`; }
+  return String(Math.round(v * 100) / 100);
+};
+const num = (v, def = 0) => (Number.isFinite(+v) ? +v : def);
+
+// ---------------------------------------------------------------- labelled sketch of a real object
+
+// The model draws the object on a w x h canvas (y down) from simple shapes and names parts by
+// anchor points; the app draws it hand-sketched and puts labels on both sides with pointer lines.
+function sketch(hand, d, availW) {
+  const W = Math.max(10, num(d.w ?? d.width, 100)), H = Math.max(10, num(d.h ?? d.height, 60));
+  const shapes = (d.shapes || d.parts || d.elements || []).slice(0, 40);
+  const labels = (d.labels || d.callouts || []).slice(0, 10).map(l => ({ text: str(l.text ?? l.label ?? l.name), x: num(l.x ?? l.at?.[0]), y: num(l.y ?? l.at?.[1]) })).filter(l => l.text);
+  if (!shapes.length) return null;
+  const labelW = 210;
+  const drawW = Math.min(availW - (labels.length ? labelW * 2 + 60 : 0), 620);
+  const k = drawW / W, ox = labels.length ? labelW + 30 : 0, oy = 0;
+  const P = (x, y) => [ox + num(x) * k, oy + num(y) * k];
+  const pts = s => {
+    const raw = s.points || s.pts || [];
+    const arr = Array.isArray(raw[0]) ? raw : raw.reduce((a, v, i) => (i % 2 ? a[a.length - 1].push(v) : a.push([v]), a), []);
+    return arr.map(([x, y]) => P(x, y));
+  };
+  const ops = [];
+  for (const s of shapes) {
+    const kind = String(s.shape || s.type || s.kind || '').toLowerCase();
+    if (kind === 'circle' || kind === 'wheel') {
+      const [cx, cy] = P(s.x ?? s.cx, s.y ?? s.cy), r = num(s.r ?? s.radius, 5) * k;
+      ops.push({ pts: roughEllipse(cx, cy, r, r), phase: 1 });
+      if (s.fill) ops.push(...hatchCircle(cx, cy, r));
+    } else if (kind === 'ellipse' || kind === 'oval') {
+      const [cx, cy] = P(s.x ?? s.cx, s.y ?? s.cy);
+      ops.push({ pts: roughEllipse(cx, cy, num(s.rx, 8) * k, num(s.ry, 5) * k), phase: 1 });
+    } else if (kind === 'rect' || kind === 'box' || kind === 'rectangle') {
+      const [x, y] = P(s.x, s.y), w = num(s.w ?? s.width, 10) * k, h = num(s.h ?? s.height, 6) * k;
+      ops.push({ pts: roughRect(x, y, w, h), phase: 1 });
+      if (s.fill) ops.push(...hatchRect(x, y, w, h));
+    } else if (kind === 'arc') {
+      const [cx, cy] = P(s.x ?? s.cx, s.y ?? s.cy), r = num(s.r, 5) * k;
+      const a0 = (num(s.from ?? s.start, 0) * Math.PI) / 180, a1 = (num(s.to ?? s.end, 180) * Math.PI) / 180, n = 24, p = [];
+      for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n; p.push(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+      ops.push({ pts: p, phase: 1 });
+    } else if (kind === 'polygon') {
+      const p = pts(s); if (p.length >= 3) ops.push({ pts: roughPoly(p, true, 0.4), phase: 1 });
+    } else { // line / polyline / path
+      const p = pts(s); if (p.length >= 2) ops.push({ pts: roughPoly(p, false, 0.5), phase: 1 });
+    }
+  }
+  // Labels: left side for parts on the left half, right side for the rest, spread out vertically.
+  const sides = { left: [], right: [] };
+  for (const l of labels) { const [ax, ay] = P(l.x, l.y); (ax < ox + drawW / 2 ? sides.left : sides.right).push({ ...l, ax, ay }); }
+  const xh = 18, gapY = 46;
+  for (const [side, list] of Object.entries(sides)) {
+    list.sort((a, b) => a.ay - b.ay);
+    let prev = -Infinity;
+    for (const l of list) {
+      const m = measure(hand, l.text, labelW - 10, xh);
+      const ty = Math.max(l.ay - m.h / 2, prev + 8);
+      prev = ty + Math.max(m.h, gapY - 8);
+      const tx = side === 'left' ? ox - 22 : ox + drawW + 22;
+      ops.push({ pts: roughEllipse(l.ax, l.ay, 3, 3), phase: 2 });
+      ops.push({ pts: roughLine(l.ax, l.ay, tx + (side === 'left' ? 4 : -4), ty + m.h / 2, 0.3), phase: 2 });
+      ops.push(...textOps(hand, l.text, tx, ty, labelW - 10, xh, side === 'left' ? 'right' : 'left', 3).ops);
+    }
+  }
+  if (d.title) { const m = measure(hand, str(d.title), drawW, 20); ops.push(...textOps(hand, str(d.title), ox + drawW / 2, H * k + 18, drawW, 20, 'center', 3).ops); void m; }
+  return ops;
+}
+
+// ---------------------------------------------------------------- maths visuals (exact proportions)
+
+// Fractions as pies or bars, optionally compared side by side: { items:[{parts, shaded, label}], style, compare:"=" }
+function fraction(hand, d, availW) {
+  const items = (d.items || d.fractions || [d]).slice(0, 4).map(f => {
+    let parts = Math.round(num(f.parts ?? f.denominator ?? f.of, 0)), shaded = Math.round(num(f.shaded ?? f.numerator, 0));
+    const m = String(f.label || f.value || '').match(/(\d+)\s*\/\s*(\d+)/);
+    if (m && !parts) { shaded = +m[1]; parts = +m[2]; }
+    parts = Math.max(1, Math.min(24, parts || 1)); shaded = Math.max(0, Math.min(parts * 3, shaded));
+    return { parts, shaded, label: str(f.label) || `${shaded}/${parts}` };
+  });
+  const style = String(d.style || d.shape || 'pie').toLowerCase().includes('bar') ? 'bar' : 'pie';
+  const ops = [];
+  const cellW = Math.min(240, (availW - 40) / items.length), R = Math.min(80, cellW / 2 - 34);
+  items.forEach((f, i) => {
+    const cx = i * cellW + cellW / 2;
+    if (style === 'pie') {
+      // more than one whole (improper fraction) draws several pies
+      const wholes = Math.max(1, Math.ceil(f.shaded / f.parts));
+      const r = wholes > 1 ? R / Math.min(wholes, 2) : R;
+      for (let w = 0; w < wholes; w++) {
+        const ccx = cx + (wholes > 1 ? (w - (wholes - 1) / 2) * (r * 2 + 10) : 0), ccy = R;
+        ops.push({ pts: roughEllipse(ccx, ccy, r, r), phase: 1 });
+        if (f.parts > 1) for (let p = 0; p < f.parts; p++) { const a = -Math.PI / 2 + (p * 2 * Math.PI) / f.parts; ops.push({ pts: roughLine(ccx, ccy, ccx + Math.cos(a) * r, ccy + Math.sin(a) * r, 0.2), phase: 1 }); }
+        const here = Math.min(f.parts, f.shaded - w * f.parts);
+        for (let p = 0; p < here; p++) { const a0 = -Math.PI / 2 + (p * 2 * Math.PI) / f.parts; ops.push(...hatchSector(ccx, ccy, r, a0, a0 + (2 * Math.PI) / f.parts)); }
+      }
+    } else {
+      const bw = cellW - 30, bh = 56, x = cx - bw / 2, y = R - bh / 2;
+      ops.push({ pts: roughRect(x, y, bw, bh), phase: 1 });
+      for (let p = 1; p < f.parts; p++) ops.push({ pts: roughLine(x + (bw * p) / f.parts, y, x + (bw * p) / f.parts, y + bh, 0.2), phase: 1 });
+      for (let p = 0; p < Math.min(f.parts, f.shaded); p++) ops.push(...hatchRect(x + (bw * p) / f.parts + 2, y + 2, bw / f.parts - 4, bh - 4, 8));
+    }
+    ops.push(...textOps(hand, f.label, cx, style === 'pie' ? R * 2 + 14 : R + 40, cellW - 10, 24, 'center', 3).ops);
+    if (i && d.compare) ops.push(...textOps(hand, str(d.compare), i * cellW, R - 26, 40, 24, 'center', 3).ops);
+  });
+  return ops;
+}
+
+// Number line with marks and jumps: { from, to, step, marks:[{at,label}], jumps:[{from,to,label}] }
+function numberline(hand, d, availW) {
+  let a = num(d.from ?? d.start, 0), b = num(d.to ?? d.end, 10);
+  if (b <= a) b = a + 10;
+  let step = num(d.step, 0) || Math.max(1, Math.round((b - a) / 10));
+  const n = Math.round((b - a) / step);
+  if (n > 40) step = (b - a) / 20;
+  const W = Math.min(availW - 20, 1000), x0 = 10, y = 150, X = v => x0 + ((v - a) / (b - a)) * W;
+  const ops = [{ pts: roughLine(x0 - 14, y, x0 + W + 18, y, 0.2), phase: 1 }, { pts: arrowHead(x0 + W, y, x0 + W + 18, y, 16), phase: 1 }];
+  const ticks = Math.round((b - a) / step), every = Math.ceil(ticks / 14);
+  for (let i = 0; i <= ticks; i++) {
+    const v = a + i * step, x = X(v);
+    ops.push({ pts: roughLine(x, y - 10, x, y + 10, 0.1), phase: 1 });
+    if (i % every === 0) ops.push(...textOps(hand, fmtNum(Math.round(v * 1000) / 1000), x, y + 16, 80, 15, 'center', 3).ops);
+  }
+  for (const j of (d.jumps || []).slice(0, 12)) {
+    const f = num(j.from), t = num(j.to), x1 = X(f), x2 = X(t), mid = (x1 + x2) / 2, hgt = Math.min(90, 26 + Math.abs(x2 - x1) * 0.35);
+    const p = [];
+    for (let i = 0; i <= 20; i++) { const s = i / 20; p.push(x1 + (x2 - x1) * s, y - 4 - Math.sin(Math.PI * s) * hgt); }
+    ops.push({ pts: p, phase: 2 });
+    ops.push({ pts: arrowHead(p[p.length - 4], p[p.length - 3], x2, y - 4, 13), phase: 2 });
+    if (j.label) ops.push(...textOps(hand, str(j.label), mid, y - hgt - 44, 120, 16, 'center', 3).ops);
+  }
+  for (const m of (d.marks || d.points || []).slice(0, 10)) {
+    const v = num(m.at ?? m.value ?? m), x = X(v);
+    ops.push({ pts: roughEllipse(x, y, 6, 6), phase: 2 });
+    ops.push(...hatchCircle(x, y, 6, 3));
+    if (m.label) ops.push(...textOps(hand, str(m.label), x, y + 44, 120, 15, 'center', 3).ops);
+  }
+  return ops;
+}
+
+// Equal groups of dots: { groups, each, label }  (multiplication and division)
+function groups(hand, d, availW) {
+  const G = Math.max(1, Math.min(12, Math.round(num(d.groups ?? d.count, 3)))), E = Math.max(1, Math.min(20, Math.round(num(d.each ?? d.per_group ?? d.size, 4))));
+  const cols = Math.ceil(Math.sqrt(E)), rows = Math.ceil(E / cols), dot = 9, gap = 26;
+  const gw = cols * gap + 26, gh = rows * gap + 26;
+  const perRow = Math.max(1, Math.min(G, Math.floor((availW + 20) / (gw + 24))));
+  const ops = [];
+  for (let g = 0; g < G; g++) {
+    const gx = (g % perRow) * (gw + 24), gy = Math.floor(g / perRow) * (gh + 24);
+    ops.push({ pts: roughEllipse(gx + gw / 2, gy + gh / 2, gw / 2 + 4, gh / 2 + 4), phase: 1 });
+    for (let i = 0; i < E; i++) {
+      const cx = gx + 13 + (i % cols) * gap + gap / 2, cy = gy + 13 + Math.floor(i / cols) * gap + gap / 2;
+      ops.push({ pts: roughEllipse(cx, cy, dot / 2 + 1, dot / 2 + 1), phase: 2 });
+      ops.push(...hatchCircle(cx, cy, dot / 2, 2.6));
+    }
+  }
+  const totalH = Math.ceil(G / perRow) * (gh + 24);
+  ops.push(...textOps(hand, str(d.label || `${G} groups of ${E} = ${G * E}`), Math.min(perRow, G) * (gw + 24) / 2, totalH + 4, availW, 20, 'center', 3).ops);
+  return ops;
+}
+
+// Grid of squares, first `shaded` cells shaded: { rows, cols, shaded, label }  (area, squares, percent, times tables)
+function grid(hand, d, availW) {
+  const R = Math.max(1, Math.min(20, Math.round(num(d.rows, 3)))), C = Math.max(1, Math.min(20, Math.round(num(d.cols ?? d.columns, R))));
+  const shaded = Math.max(0, Math.min(R * C, Math.round(num(d.shaded ?? d.fill, R * C))));
+  const cell = Math.min(46, (Math.min(availW, 520)) / C, 360 / R);
+  const ops = [{ pts: roughRect(0, 0, C * cell, R * cell), phase: 1 }];
+  for (let i = 1; i < C; i++) ops.push({ pts: roughLine(i * cell, 0, i * cell, R * cell, 0.1), phase: 1 });
+  for (let j = 1; j < R; j++) ops.push({ pts: roughLine(0, j * cell, C * cell, j * cell, 0.1), phase: 1 });
+  for (let s = 0; s < shaded; s++) ops.push(...hatchRect((s % C) * cell + 2, Math.floor(s / C) * cell + 2, cell - 4, cell - 4, Math.max(5, cell / 5)));
+  if (d.label) ops.push(...textOps(hand, str(d.label), (C * cell) / 2, R * cell + 10, availW, 20, 'center', 3).ops);
+  if (d.side_labels !== false && R > 1 && C > 1) {
+    ops.push(...textOps(hand, String(C), (C * cell) / 2, -38, 60, 15, 'center', 3).ops);
+    ops.push(...textOps(hand, String(R), -10, (R * cell) / 2 - 18, 60, 15, 'right', 3).ops);
+  }
+  return ops;
+}
+
+// Bars with heights in true proportion: { values:[...], labels:[...], title }  (exponents, growth, comparisons)
+function bars(hand, d, availW) {
+  const values = (d.values || d.data || []).slice(0, 10).map(v => Math.max(0, num(v?.value ?? v)));
+  if (!values.length) return null;
+  const labels = (d.labels || (d.data || []).map(v => v?.label) || []).map(str);
+  const max = Math.max(...values) || 1, H = 260, bw = Math.min(70, (Math.min(availW, 900) - 20) / values.length - 18);
+  const ops = [{ pts: roughLine(-6, H, values.length * (bw + 18) + 6, H, 0.2), phase: 1 }];
+  values.forEach((v, i) => {
+    const h = Math.max(2, (v / max) * H), x = i * (bw + 18) + 9, y = H - h;
+    ops.push({ pts: roughRect(x, y, bw, h), phase: 1 });
+    if (h > 10) ops.push(...hatchRect(x + 2, y + 2, bw - 4, h - 4, 8));
+    ops.push(...textOps(hand, fmtNum(v), x + bw / 2, y - 34, bw + 30, 15, 'center', 3).ops);
+    if (labels[i]) ops.push(...textOps(hand, labels[i], x + bw / 2, H + 6, bw + 34, 15, 'center', 3).ops);
+  });
+  return ops;
+}
+
+const KINDS = {
+  flowchart, flow: flowchart, process: flowchart, cycle: flowchart, mindmap, mind_map: mindmap, timeline, table, comparison: table,
+  sketch, drawing: sketch, picture: sketch, labelled: sketch, labeled: sketch, illustration: sketch,
+  fraction, fractions: fraction, numberline, number_line: numberline, groups, array: groups, grid, area: grid, percent: grid,
+  bars, bar: bars, bar_chart: bars, chart: bars,
+};
 
 // Returns { ops: [{ pts, phase, text }], w, h } with the top-left corner at (0, 0), scaled to fit availW.
 export function layoutDiagram(hand, part, availW) {
   let kind = String(part.kind || part.diagram || '').toLowerCase().replace(/[\s-]/g, '_');
-  if (!KINDS[kind]) kind = part.nodes ? 'flowchart' : part.branches ? 'mindmap' : part.events ? 'timeline' : part.rows ? 'table' : '';
+  if (!KINDS[kind]) kind = part.shapes ? 'sketch' : part.nodes ? 'flowchart' : part.branches ? 'mindmap' : part.events ? 'timeline' : part.jumps ? 'numberline' : part.values ? 'bars' : part.rows ? 'table' : '';
   if (!KINDS[kind]) return null;
   const ops = KINDS[kind](hand, part, availW);
   if (!ops || !ops.length) return null;
