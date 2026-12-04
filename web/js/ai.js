@@ -51,7 +51,7 @@ export class MagicWriter {
     const phoneK = ed.W && ed.W < 600 && !base.practice ? 2 : 1;
     const s = this.session = {
       hand, board, page, color: board ? '#f4f1e6' : settings.get('aiColor'),
-      queue: [], cur: null, done: false, instant: settings.get('speed') === 'instant', pace: pace(),
+      queue: [], cur: null, done: false, instant: settings.get('speed') === 'instant', pace: pace(), effect: settings.get('writeEffect') || 'fade',
       ctrl: new AbortController(), touched: new Set(), raw: '', question, typed: !!question, last: 0, tip: null, pauseLeft: 0, k: phoneK,
     };
 
@@ -349,6 +349,7 @@ export class MagicWriter {
 
   async step(s, dt) {
     if (s.paging) return;
+    if (s.effect === 'fade' && !s.instant) return this.stepFade(s, dt);
     if (s.pauseLeft > 0 && !s.instant) { s.pauseLeft -= dt; this.drawPen(s); return; }
     // Bigger writing (phones) has longer pen paths, so scale speed to keep the same letters per second.
     let budget = s.instant ? Infinity : s.pace.speed * (s.k || 1) * dt / 1000;
@@ -383,6 +384,42 @@ export class MagicWriter {
     if (s.done && !s.cur && !s.queue.length) this.finish();
   }
 
+  // "Appear word by word": each word (or diagram stage) fades in, then holds for as long as writing it would take.
+  async stepFade(s, dt) {
+    const g = s.group;
+    if (g) {
+      g.t += dt;
+      if (g.t >= g.dur) { for (const c of g.items) this.commit(s, c); s.group = null; }
+      this.drawPen(s);
+      if (s.done && !s.group && !s.queue.length) this.finish();
+      return;
+    }
+    if (s.pauseLeft > 0) { s.pauseLeft -= dt; return; }
+    const items = [];
+    let len = 0;
+    while (s.queue.length) {
+      const next = s.queue[0];
+      if (next.type === 'stroke') { items.push(s.queue.shift()); len += next.len / next.mul; continue; }
+      if (items.length) break; // a word ends at the next pause
+      s.queue.shift();
+      if (next.type === 'page') {
+        s.paging = true;
+        s.page = await this.app.addPageAfterCurrent(s.page);
+        s.paging = false;
+        return;
+      }
+      if (next.type === 'say') this.app.narrate(next.text);
+      else if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } }
+      else if (next.type === 'pause') { s.pauseLeft = next.ms * s.pace.pause; return; }
+    }
+    if (items.length) {
+      s.group = { items, t: 0, dur: Math.max(220, (len / (s.pace.speed * (s.k || 1))) * 1000) };
+      const last = items[items.length - 1].pts;
+      s.tip = [last[last.length - 2], last[last.length - 1]];
+      this.drawPen(s);
+    } else if (s.done) this.finish();
+  }
+
   commit(s, c) {
     const P = c.pts, n = P.length / 2, pts = [];
     for (let i = 0; i < n; i++) {
@@ -400,6 +437,24 @@ export class MagicWriter {
 
   drawPen(s) {
     const ed = this.editor;
+    if (s.group) {
+      if (ed.page !== s.page) return;
+      const g = s.group, alpha = Math.min(1, g.t / 320);
+      ed.aiDraw = ctx => {
+        ctx.save();
+        ctx.globalAlpha = alpha; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (const c of g.items) {
+          ctx.strokeStyle = c.color; ctx.lineWidth = c.size * 1.05;
+          ctx.beginPath(); ctx.moveTo(c.pts[0], c.pts[1]);
+          for (let i = 2; i < c.pts.length; i += 2) ctx.lineTo(c.pts[i], c.pts[i + 1]);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+      ed.markDirty('ai');
+      if (s.tip) ed.follow(s.tip[1]);
+      return;
+    }
     const c = s.cur;
     let tip = s.tip;
     let partial = null;
@@ -422,7 +477,7 @@ export class MagicWriter {
         for (let i = 2; i < partial.length; i += 2) ctx.lineTo(partial[i], partial[i + 1]);
         ctx.stroke(); ctx.restore();
       }
-      if (tip) drawNib(ctx, tip[0], tip[1], s.color);
+      if (tip && s.effect === 'pen') drawStylus(ctx, tip[0], tip[1]);
     };
     ed.markDirty('ai');
     if (tip) ed.follow(tip[1]);
@@ -443,7 +498,12 @@ export class MagicWriter {
     if (s.raw) this.app.offerFeedback?.(s.question || 'the handwritten question');
   }
 
-  skip() { if (this.session) this.session.instant = true; }
+  skip() {
+    const s = this.session;
+    if (!s) return;
+    if (s.group) { for (const c of s.group.items) this.commit(s, c); s.group = null; }
+    s.instant = true;
+  }
   stop() {
     const s = this.session;
     if (!s) return;
@@ -454,17 +514,30 @@ export class MagicWriter {
   }
 }
 
-function drawNib(ctx, x, y, color) {
+// A slim, realistic stylus resting at the writing point.
+function drawStylus(ctx, x, y) {
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(-0.75);
-  ctx.fillStyle = 'rgba(40,36,30,0.18)';
-  ctx.beginPath(); ctx.ellipse(10, 16, 7, 40, 0.15, 0, Math.PI * 2); ctx.fill(); // soft shadow
-  ctx.fillStyle = '#2b2a28';
-  ctx.beginPath(); ctx.moveTo(-6, -20); ctx.lineTo(6, -20); ctx.lineTo(6, -110); ctx.lineTo(-6, -110); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#c9a85b';
-  ctx.beginPath(); ctx.moveTo(-6, -20); ctx.lineTo(6, -20); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = color;
-  ctx.beginPath(); ctx.arc(0, 0, 2.6, 0, Math.PI * 2); ctx.fill();
+  // soft contact shadow, offset away from the light
+  ctx.save();
+  ctx.rotate(-0.62);
+  ctx.fillStyle = 'rgba(30,25,15,0.10)';
+  ctx.beginPath(); ctx.moveTo(6, 4); ctx.lineTo(16, -150); ctx.lineTo(27, -148); ctx.lineTo(12, 6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.rotate(-0.72);
+  const w = 5.2;
+  // tapered tip
+  const tip = ctx.createLinearGradient(-w, 0, w, 0);
+  tip.addColorStop(0, '#8d8a85'); tip.addColorStop(0.5, '#d9d6d0'); tip.addColorStop(1, '#7a7772');
+  ctx.fillStyle = tip;
+  ctx.beginPath(); ctx.moveTo(-0.6, 0); ctx.lineTo(0.6, 0); ctx.lineTo(w, -22); ctx.lineTo(-w, -22); ctx.closePath(); ctx.fill();
+  // barrel
+  const barrel = ctx.createLinearGradient(-w, 0, w, 0);
+  barrel.addColorStop(0, '#1b1b1d'); barrel.addColorStop(0.35, '#4a4a4f'); barrel.addColorStop(0.6, '#2a2a2e'); barrel.addColorStop(1, '#121214');
+  ctx.fillStyle = barrel;
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(-w, -170, w * 2, 148, 2.5) : ctx.rect(-w, -170, w * 2, 148); ctx.fill();
+  // thin metal band
+  ctx.fillStyle = '#b9b6b0';
+  ctx.fillRect(-w, -26, w * 2, 3.2);
   ctx.restore();
 }

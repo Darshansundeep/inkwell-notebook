@@ -503,6 +503,7 @@ function openSettings() {
   const dlg = $('#settings-dlg');
   renderFonts();
   $('#set-speed').value = settings.get('speed');
+  $('#set-effect').value = settings.get('writeEffect');
   $('#set-writeq').checked = settings.get('writeQuestion');
   $('#set-narrate').checked = settings.get('narrate');
   $('#set-finger').value = editor.fingerMode;
@@ -542,6 +543,7 @@ async function renderFonts() {
   $('#set-fonts').replaceChildren(...tiles);
 }
 $('#set-speed').onchange = e => settings.set('speed', e.target.value);
+$('#set-effect').onchange = e => settings.set('writeEffect', e.target.value);
 $('#set-writeq').onchange = e => settings.set('writeQuestion', e.target.checked);
 $('#set-narrate').onchange = e => settings.set('narrate', e.target.checked);
 $('#set-finger').onchange = e => setFingerMode(e.target.value);

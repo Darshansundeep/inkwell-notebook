@@ -100,6 +100,8 @@ Use **Test** next to each model to check it.
 - **Writing speed:** "Auto" writes at a pace the learner can follow, based on the age in the profile (about 3–4
   letters a second for young children), with natural pauses between words and sentences. Or choose very slow,
   slow, normal, fast or instant. **Skip animation** finishes instantly.
+- **How the answer appears** (Settings): *Appear word by word* (default, each word fades in, no pen), *Write
+  itself stroke by stroke* (no pen), or *Write with a pen shown* (a slim stylus).
 - **Handwriting styles:** Felix, School print, Elfin, Rounded print, Neat slanted, Allure, Classic cursive,
   Engineer's print (Settings shows a preview of each).
 - **Practice loop:** every lesson ends with a boxed **"Your turn"** question. Write the answer below it and tap
