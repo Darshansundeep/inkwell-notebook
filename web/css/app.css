@@ -880,3 +880,16 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
 /* A notebook page is paper: phones in dark mode (Android "dark theme for sites", Samsung Internet) must not
    turn it black, or dark ink disappears into it. */
 :root { color-scheme: only light; }
+
+/* Phones: the after-lesson buttons sit small, beside "Teach me", never over the end of the lesson */
+@media (max-width: 600px) {
+  .after-bar { left: 12px; right: auto; bottom: calc(18px + var(--safe-bottom)); max-width: calc(100% - 196px); flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .after-bar .replay-btn { font-size: 0; gap: 0; padding: 11px; border-radius: 50%; }
+  .after-bar .replay-btn svg { width: 20px; height: 20px; }
+  .after-bar .rate-bar { padding: 4px; gap: 4px; }
+  .after-bar .rate-bar #rate-q { display: none; }
+  .after-bar .deeper-btn small { display: none; }
+  /* bars that need room (the 👎 reasons, "How was that?") open full width just above the buttons */
+  .after-bar:has(.rate-why:not(.hidden)), .after-bar:has(#feedback:not(.hidden)) { right: 12px; max-width: none; bottom: calc(84px + var(--safe-bottom)); }
+  .after-bar .rate-bar:has(.rate-why:not(.hidden)) #rate-q { display: block; width: 100%; }
+}

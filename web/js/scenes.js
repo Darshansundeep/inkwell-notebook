@@ -60,10 +60,10 @@ export function sceneSketch(d) {
   const used = new Set(), labels = [];
   for (const text of asked) {
     const part = partFor(scene, text, built.anchors);
-    if (part && !used.has(part)) { used.add(part); labels.push({ text: String(text).slice(0, 40), x: built.anchors[part][0], y: built.anchors[part][1] }); }
+    if (part && !used.has(part)) { used.add(part); labels.push({ text: String(text).slice(0, 40), x: built.anchors[part][0], y: built.anchors[part][1], aka: [part, ...(scene.synonyms?.[part] || [])] }); }
   }
   if (labels.length < 2 && asked.length < 2) for (const part of (built.labels || scene.labels || Object.keys(built.anchors)).slice(0, 8)) {
-    if (!used.has(part) && built.anchors[part]) { used.add(part); labels.push({ text: part, x: built.anchors[part][0], y: built.anchors[part][1] }); }
+    if (!used.has(part) && built.anchors[part]) { used.add(part); labels.push({ text: part, x: built.anchors[part][0], y: built.anchors[part][1], aka: scene.synonyms?.[part] || [] }); }
   }
   return { type: 'diagram', kind: 'sketch', w: built.w, h: built.h, shapes: built.shapes, labels: labels.slice(0, 9), title: d.title || built.title || '', scene: scene.name };
 }

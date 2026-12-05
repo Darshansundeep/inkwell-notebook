@@ -349,7 +349,7 @@ function sketch(hand, d, availW) {
   const W = Math.max(10, num(d.w ?? d.width, 100)), H = Math.max(10, num(d.h ?? d.height, 60));
   // Kit parts ({"kit":"bulb",...}) become ordinary drawn shapes; everything else is drawn as given.
   const shapes = (d.shapes || d.parts || d.elements || d.paths || []).slice(0, 160).flatMap(s => (s && s.kit ? expandKit(s) || [] : [s]));
-  const labels = (d.labels || d.callouts || []).slice(0, 10).map(l => ({ text: str(l.text ?? l.label ?? l.name), x: num(l.x ?? l.at?.[0]), y: num(l.y ?? l.at?.[1]) })).filter(l => l.text);
+  const labels = (d.labels || d.callouts || []).slice(0, 10).map(l => ({ text: str(l.text ?? l.label ?? l.name), x: num(l.x ?? l.at?.[0]), y: num(l.y ?? l.at?.[1]), aka: l.aka })).filter(l => l.text);
   if (!shapes.length) return null;
   const labelW = Math.max(130, Math.min(210, availW * 0.2));   // narrower label columns when the picture sits beside text
   const detailed = shapes.some(s => s.d);
@@ -405,7 +405,7 @@ function sketch(hand, d, availW) {
       const p = pts(s); if (p.length >= 2) ops.push({ pts: roughPoly(p, false, 0.5), phase: 1 });
     }
   }
-  placeLabels(hand, ops, labels.map(l => { const [ax, ay] = P(l.x, l.y); return { text: l.text, ax, ay }; }), ox, drawW, labelW);
+  placeLabels(hand, ops, labels.map(l => { const [ax, ay] = P(l.x, l.y); return { text: l.text, ax, ay, aka: l.aka }; }), ox, drawW, labelW);
   if (d.title) { const m = measure(hand, str(d.title), drawW, 20); ops.push(...textOps(hand, str(d.title), ox + drawW / 2, H * k + 18, drawW, 20, 'center', 3).ops); void m; }
   return ops;
 }
@@ -415,7 +415,7 @@ function sketch(hand, d, availW) {
 let collecting = null;
 function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
   let bottom = 0;
-  for (const l of labels) collecting?.push({ text: l.text, x: l.ax, y: l.ay });
+  for (const l of labels) collecting?.push({ text: l.text, x: l.ax, y: l.ay, aka: l.aka });
   const sides = { left: [], right: [] };
   for (const l of labels) (l.ax < ox + drawW / 2 ? sides.left : sides.right).push(l);
   const xh = 18, gapY = 46;
@@ -641,7 +641,7 @@ export function layoutDiagram(hand, part, availW) {
     o.k = k;
   }
   ops.sort((a, b) => a.phase - b.phase);
-  return { ops, w, h: (y1 - y0) * k, anchors: anchors.map(a => ({ text: a.text, x: (a.x - x0) * k + dx, y: (a.y - y0) * k })) };
+  return { ops, w, h: (y1 - y0) * k, anchors: anchors.map(a => ({ text: a.text, aka: a.aka, x: (a.x - x0) * k + dx, y: (a.y - y0) * k })) };
 }
 
 // A five-pointed star outline centred on (cx, cy), drawn in one stroke.

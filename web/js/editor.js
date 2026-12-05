@@ -176,7 +176,15 @@ export class Editor {
     this.markDirty('paper', 'overlay');
   }
   addToCache(s) {
-    if (this.cacheBroken) { this.markDirty('paper'); return; }
+    if (this.cacheBroken) {
+      // No page image (phones): add the new line straight onto the visible page instead of redrawing every
+      // line (a detailed diagram has hundreds, written one after another). A full redraw happens on scroll/zoom.
+      if (TOOLS[s.tool]?.under || this.dirty.has('paper')) { this.markDirty('paper'); return; }
+      const c = this.ctx.paper, v = this.view, d = this.dpr;
+      c.setTransform(d * v.z, 0, 0, d * v.z, d * v.tx, d * v.ty);   // position only: the page is not cleared
+      drawStroke(c, s, s.pts, this.minW());
+      return;
+    }
     const c = this.cctx;
     if (TOOLS[s.tool]?.under) c.globalCompositeOperation = 'destination-over';
     drawStroke(c, s, s.pts, this.minW());

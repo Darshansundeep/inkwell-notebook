@@ -702,12 +702,18 @@ Read their writing in that context and decide:
     if (!text) return;
     // As the explanation names a labelled part, that part glows on the diagram (like a teacher pointing).
     if (s.anchors?.length && !/^(heading|title|section)$/.test(type)) {
-      const low = ' ' + text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ') + ' ';
+      const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const low = ' ' + norm(text) + ' ';
+      const has = w => w.length > 2 && (low.includes(' ' + w + ' ') || low.includes(' ' + w + 's ') || low.includes(' ' + w + 'es ') || low.includes(' ' + w.replace(/s$/, '') + ' '));
+      // A word that belongs to only one part ("magma" -> Magma chamber) also points at it.
+      const GENERIC = /^(left|right|upper|lower|inner|outer|main|side|small|large|front|back|top|bottom|layer|layers|part|parts|tube|cell|wall|line|area|zone)$/;
+      const words = a => norm(a.text).split(' ').filter(w => w.length > 3 && !GENERIC.test(w));
       let n = 0;
       for (const a of s.anchors) {
-        if (a.used || n >= 8) continue;   // every part the sentence names lights up ("Mercury, Venus, Earth and Mars")
-        const name = a.text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-        if (name.length > 2 && (low.includes(' ' + name + ' ') || low.includes(' ' + name + 's ') || low.includes(' ' + name.replace(/s$/, '') + ' '))) { s.queue.push({ type: 'glow', x: a.x, y: a.y, text: a.text }); a.used = true; n++; }
+        if ((a.used || 0) >= 2 || n >= 8) continue;   // every part the sentence names lights up ("Mercury, Venus, Earth and Mars"), again when named again
+        const names = [a.text, ...(a.aka || [])].map(norm);
+        const own = words(a).filter(w => !s.anchors.some(o => o !== a && norm(o.text).split(' ').includes(w)));
+        if (names.some(has) || own.some(has)) { s.queue.push({ type: 'glow', x: a.x, y: a.y, text: a.text }); a.used = (a.used || 0) + 1; n++; }
       }
     }
     s.queue.push({ type: 'say', text });
@@ -749,7 +755,7 @@ Read their writing in that context and decide:
     if (top + dh > BOTTOM) {
       if (s.planning || top > s.g.top + s.g.step) { this.newPage(s); top = s.g.top - lift; }
     }
-    for (const a of d.anchors || []) (s.anchors ||= []).push({ text: a.text, x: a.x * dk + xoff, y: a.y * dk + top });
+    for (const a of d.anchors || []) (s.anchors ||= []).push({ text: a.text, aka: a.aka, x: a.x * dk + xoff, y: a.y * dk + top });
     this.pause(s, 300);
     let phase = d.ops[0]?.phase;
     for (const op of d.ops) {
