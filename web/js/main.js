@@ -154,7 +154,7 @@ async function showLibrary() {
     const more = h('button', { class: 'icon', title: 'Options', html: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>' });
     more.onclick = e => { e.stopPropagation(); notebookMenu(nb, more); };
     grid.append(h('div', { class: 'nb-card' },
-      h('button', { class: 'nb-cover', onclick: () => openNotebook(nb.id) }, nb.cover ? h('img', { src: nb.cover, alt: '' }) : tplPreview(nb.template, 168, 224)),
+      h('button', { class: 'nb-cover', onclick: () => openNotebook(nb.id) }, nb.cover ? h('img', { src: nb.cover, alt: '' }) : coverFor(nb)),
       h('div', { class: 'nb-meta' },
         h('div', {}, h('b', {}, nb.title), h('small', {}, `${nb.pageIds.length} page${nb.pageIds.length === 1 ? '' : 's'} · ${tplName(nb.template)} · ${fmtDate(nb.updated)}`)),
         more)));
@@ -537,6 +537,28 @@ app.showCorrection = text => {
 };
 $('#hint-card-x').onclick = () => $('#hint-card').classList.add('hidden');
 
+// A notebook cover that came from another device without its preview: the paper now, the first page's
+// preview as soon as it is drawn.
+function coverFor(nb) {
+  const blank = tplPreview(nb.template, 168, 224);
+  store.getPage(nb.pageIds[0]).then(pg => {
+    if (!pg?.strokes?.length) return;
+    pagePreview(pg.id).then(src => { if (src && blank.isConnected) blank.replaceWith(h('img', { src, alt: '' })); });
+  }).catch(() => {});
+  return blank;
+}
+
+// A page's small preview. Pages that came from another device have none (previews are not synced), so it
+// is drawn here from the page itself and kept.
+async function pagePreview(id) {
+  const pg = app.pages?.get(id) || await store.getPage(id);
+  if (!pg) return null;
+  if (pg.thumb) return pg.thumb;
+  pg.thumb = imageOnce(renderPage({ ...pg, strokes: pg.strokes || [] }, 240), 'image/jpeg', 0.8);
+  store.putPage(pg, { remote: true }).catch(() => {});   // a preview is not a change to sync
+  return pg.thumb;
+}
+
 function renderPagesPanel() {
   const list = $('#pages-list');
   const nb = app.nb;
@@ -545,7 +567,7 @@ function renderPagesPanel() {
     const thumbSrc = p ? (p === editor.page ? imageOnce(renderPage(p, 240), 'image/jpeg', 0.8) : p.thumb) : null;
     const img = h('img', { alt: `Page ${i + 1}` });
     if (thumbSrc) img.src = thumbSrc;
-    else store.getPage(id).then(pg => { if (pg?.thumb) img.src = pg.thumb; });
+    else pagePreview(id).then(src => { if (src) img.src = src; });
     return h('div', { class: 'pg' + (i === app.pageIdx ? ' current' : '') },
       h('button', { class: 'pg-thumb', onclick: () => { goToPage(i); $('#pages-panel').classList.add('hidden'); } }, img),
       h('div', { class: 'pg-row' }, h('span', {}, String(i + 1)), h('div', { class: 'spacer' }),
