@@ -56,10 +56,12 @@ async function signedIn(viewport = { width: 1180, height: 900 }) {
   await p.click('.ld-nav [data-auth=login]'); await p.fill('#au-email', USER); await p.fill('#au-pass', PASS); await p.click('#au-go'); await p.waitForTimeout(2500);
   if (await p.isVisible('#profile-dlg')) { await p.fill('#pf-name', 'Tester'); await p.fill('#pf-age', '12'); await p.click('#pf-go'); await p.waitForTimeout(300); if (await p.isVisible('#profile-dlg')) await p.click('#pf-go'); await p.waitForTimeout(500); }
   await p.evaluate(() => { localStorage.setItem('inkwell.tour', '1'); localStorage.setItem('inkwell.fbCount', '1'); const s = JSON.parse(localStorage.getItem('inkwell.settings') || '{}'); s.speed = 'instant'; localStorage.setItem('inkwell.settings', JSON.stringify(s)); });
-  await p.reload(); await p.waitForTimeout(2500);
+  await p.reload(); await p.waitForTimeout(2500); await continueLesson(p);
   if (await p.isVisible('#library')) { await p.click('.home-card.primary').catch(() => {}); await p.waitForTimeout(1200); }
   return { ctx, p };
 }
+// A refresh starts on the home page; Continue goes back to the notebook.
+const continueLesson = async p => { if (await p.isVisible('#library')) { await p.click('.home-card.primary'); await p.waitForTimeout(1200); } };
 const idle = p => p.waitForFunction(() => document.querySelector('#ai-status').classList.contains('hidden'), null, { timeout: 60000 }).then(() => p.waitForTimeout(500));
 async function ask(p, q) { await p.click('#more'); await p.click('#more-menu [data-act=type]'); await p.fill('#type-q', q); await p.click('#type-form button[type=submit]'); await p.waitForTimeout(800); await idle(p); }
 
@@ -84,7 +86,7 @@ try {
   check('wrong answer re-explained with a diagram', calls.some(c => c.startsWith('Give the ONE')), calls.join(', '));
   // ---- interruption: pause, read, continue (exactly one extra request)
   await p.evaluate(() => { const s = JSON.parse(localStorage.getItem('inkwell.settings') || '{}'); s.speed = 'normal'; localStorage.setItem('inkwell.settings', JSON.stringify(s)); });
-  await p.reload(); await p.waitForTimeout(2500);
+  await p.reload(); await p.waitForTimeout(2500); await continueLesson(p);
   await p.click('#add-page'); await p.waitForTimeout(300);
   await p.click('#more'); await p.click('#more-menu [data-act=type]'); await p.fill('#type-q', 'Teach me the heart'); await p.click('#type-form button[type=submit]');
   for (let i = 0; i < 40 && (await p.innerText('#ai-status-text').catch(() => '')) !== 'Writing'; i++) await p.waitForTimeout(250);
@@ -98,7 +100,7 @@ try {
   check('the note is read once and the answer continues (no extra request)', calls.filter(c => !/review|check|ONE/i.test(c)).length === 1, calls.join(', '));
   // ---- drawing: lesson starts from a request; careful vs scribble scores
   await p.evaluate(() => { const s = JSON.parse(localStorage.getItem('inkwell.settings') || '{}'); s.speed = 'instant'; localStorage.setItem('inkwell.settings', JSON.stringify(s)); });
-  await p.reload(); await p.waitForTimeout(2500);
+  await p.reload(); await p.waitForTimeout(2500); await continueLesson(p);
   calls.length = 0;
   await ask(p, 'e2e-draw a cat');
   await p.waitForTimeout(1500);

@@ -56,7 +56,7 @@ export const POST = handle(async request => {
       const reader = upstream.body.getReader();
       const first = await reader.read();
       clearTimeout(slow);
-      return streamBack(p, { reader, first }, profile, kind, { done, firstMs: Date.now() - t0 });
+      return streamBack(p, { reader, first }, profile, kind, { done, firstMs: Date.now() - t0, promptChars: JSON.stringify(body.messages || []).length });
     } catch (e) {
       clearTimeout(slow);
       if (ctrl.signal.aborted) { lastError = `${p.name}: no reply within ${FIRST_REPLY_MS / 1000}s`; await rest(p, 30); }
@@ -150,7 +150,7 @@ async function callProvider(p, body, signal) {
 
 // ---------------------------------------------------------------- stream back + metering
 
-function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () => {}, firstMs = null } = {}) {
+function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () => {}, firstMs = null, promptChars = 0 } = {}) {
   const enc = new TextEncoder(), dec = new TextDecoder();
   const usage = { input: 0, output: 0 };
   let gone = false;   // the learner stopped (closed the connection)
@@ -198,7 +198,7 @@ function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () 
       if (!chars) ok = false; // an empty reply, or one stopped before any words arrived, does not use up an answer
       // Some engines don't report tokens: estimate them from the text (about 4 characters a token).
       if (!usage.output && chars) usage.output = Math.ceil(chars / 4);
-      if (!usage.input) usage.input = Math.ceil(JSON.stringify(body.messages || []).length / 4);
+      if (!usage.input) usage.input = Math.ceil(promptChars / 4);
       // Record usage before the function finishes.
       const cost = (usage.input * (+p.price_in || 0) + usage.output * (+p.price_out || 0)) / 1e6;
       try {
