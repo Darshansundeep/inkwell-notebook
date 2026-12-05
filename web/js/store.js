@@ -38,7 +38,7 @@ async function run(storeName, mode, fn) {
 }
 
 function pageRecord(p) {
-  return { id: p.id, notebookId: p.notebookId, template: p.template, strokes: p.strokes, chat: p.chat || [], thumb: p.thumb || '' };
+  return { id: p.id, notebookId: p.notebookId, template: p.template, strokes: p.strokes, chat: p.chat || [], thumb: p.thumb || '', ...(p.glows?.length ? { glows: p.glows.slice(-24) } : {}) };
 }
 
 export const store = {

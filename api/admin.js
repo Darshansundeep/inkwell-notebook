@@ -1,7 +1,8 @@
 // /api/admin?action=... — everything the admin panel does. Admin accounts only.
 import crypto from 'node:crypto';
 import { handle, json, currentUser, db, rpc, readJSON, encrypt, decrypt, authApi, getSettings, startOfTodayUTC, HttpError, q, toLogin } from './_lib.js';
-import { topicKey, saveDiagram, fetchCommonsFile } from './diagram.js';
+import { topicKey, saveDiagram, fetchCommonsFile, commonsPaused, notePaused } from './diagram.js';
+import { findDiagram, diagramFit, goodEnough, commonsBusyUntil } from '../web/js/realdiagram.js';
 import { loadLearner, saveLearnerState } from './learner.js';
 
 const DAY = 864e5;
@@ -132,6 +133,20 @@ export const POST = handle(async request => {
     if (!cur) throw new HttpError(404, 'No learner record.');
     await saveLearnerState(b.user, cur, { deleted: [String(b.id)] });
     return json({ ok: true });
+  }
+  if (action === 'diagram_prepare') {
+    // Prepare one library topic: keep a good saved diagram, otherwise search (gently) and save.
+    const search = String(b.search || '').slice(0, 120), want = (b.labels || []).map(String).slice(0, 8), key = topicKey(search);
+    if (!key) throw new HttpError(400, 'Missing topic.');
+    const [row] = await db(`diagrams?key=eq.${q(key)}&select=key,status,data,source_title,excluded`);
+    if (row?.status === 'pinned' || (row?.data && goodEnough(diagramFit(row.data, want), want))) return json({ status: 'ready', title: row.source_title });
+    if (await commonsPaused()) return json({ status: 'busy', until: commonsBusyUntil() });
+    let d = null;
+    try { d = await findDiagram(search, { headers: { 'user-agent': process.env.DIAGRAM_USER_AGENT || 'InkwellDiagramClient/1.0' }, exclude: row?.excluded || [], want, timeLimit: 25000, maxTries: 6 }); }
+    catch (e) { notePaused(e); return json({ status: 'busy', until: e.until || Date.now() + 60000 }); }
+    if (!d) { await db('diagrams', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, query: search, status: 'none', updated_at: new Date().toISOString() } }); return json({ status: 'none' }); }
+    await saveDiagram(key, search, d, 'auto', row?.excluded);
+    return json({ status: 'found', title: d.source.title, labels: d.parts.length });
   }
   if (action === 'invite_delete') { await db(`invites?code=eq.${q(b.code)}`, { method: 'DELETE' }); return json({ ok: true }); }
 

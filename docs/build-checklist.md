@@ -13,15 +13,15 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 - [x] A4 Pointer placement: ignore backgrounds/label boxes, nearest leader, bent/bracket leaders, join two-line labels, remove stray leaders
 - [x] A5 Converter repairs: `<use>` of `<symbol>`, clip paths / viewBox, stricter drawn-lettering detection
 - [~] A6 Smarter search: relax over-specific queries, English search terms, no textbook picture for abstract topics
-- [ ] A7 Fallback: AI drawing from a kit of correct parts (circuits, lab glassware, cells, forces…), then exact charts
-- [ ] A8 Prepared library of common curriculum topics (admin: Prepare library, runs slowly and is checked)
+- [x] A7 Fallback: AI drawing from a kit of correct parts (circuits, lab glassware, cells, forces…), then exact charts
+- [~] A8 Prepared library of common curriculum topics (admin: Prepare library, runs slowly and is checked)
 - [x] A9 Gentler with Wikimedia: one download at a time, shared "busy until" back-off
 
 ## B. Teaching experience
-- [ ] B1 One page per answer, "Go deeper →" to continue, "continued" markers when content runs on
-- [ ] B2 Animated diagrams: parts glow as they are explained; "Show me again" replays
-- [ ] B3 Hints shown beside the question, not on a new page
-- [ ] B4 Long answers don't pull the learner away from the page they are reading
+- [x] B1 One page per answer, "Go deeper →" to continue, "continued" markers when content runs on
+- [x] B2 Animated diagrams: parts glow as they are explained; "Show me again" replays
+- [x] B3 Hints shown beside the question, not on a new page
+- [x] B4 Long answers don't pull the learner away from the page they are reading
 - [ ] B5 Hindi, Chinese, Arabic and emoji written in clear print instead of disappearing
 
 ## C. Learn to draw

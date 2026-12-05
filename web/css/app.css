@@ -783,3 +783,29 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
   .lib-head > .btn, .lib-head > a.btn { padding: 8px 12px; font-size: 14px; }
   #feedback.feedback { top: calc(var(--tb-h) + var(--safe-top) + 10px); bottom: auto; left: 50%; transform: translateX(-50%); }
 }
+
+/* B: teaching experience */
+.glow-ring { position: fixed; z-index: 30; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none;
+  border: 3px solid rgba(43, 85, 201, .75); box-shadow: 0 0 0 6px rgba(43, 85, 201, .15); animation: glow-pulse 2.4s ease-out forwards; }
+@keyframes glow-pulse { 0% { transform: scale(.4); opacity: 0; } 15% { opacity: 1; } 45% { transform: scale(1.15); } 70% { transform: scale(.95); opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
+.deeper-btn, .replay-btn { position: absolute; z-index: 3; bottom: calc(24px + var(--safe-bottom)); left: 24px; display: flex; align-items: center; gap: 8px;
+  border: 1px solid rgba(28, 24, 16, .1); background: #fffdf9; border-radius: 999px; padding: 10px 16px; font: inherit; font-size: 15px; cursor: pointer; box-shadow: 0 10px 24px rgba(28, 24, 16, .12); max-width: min(420px, calc(100vw - 48px)); }
+.deeper-btn span { font-weight: 600; white-space: nowrap; }
+.deeper-btn small { color: #6f6a60; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deeper-btn b { color: var(--accent, #2b55c9); }
+.replay-btn { bottom: calc(80px + var(--safe-bottom)); }
+.replay-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
+.deeper-btn.hidden, .replay-btn.hidden, .hint-card.hidden { display: none; }
+.hint-card { position: absolute; z-index: 4; right: 24px; bottom: calc(150px + var(--safe-bottom)); width: min(360px, calc(100vw - 32px)); background: #fff8e8; border: 1px solid #f1d9a3;
+  border-radius: 18px; padding: 12px 14px 14px; box-shadow: 0 14px 30px rgba(28, 24, 16, .14); animation: pill-in .25s ease both; }
+.hc-head { display: flex; align-items: center; gap: 8px; }
+.hc-head b { flex: 1; font-size: 14px; color: #8a5a00; }
+.hc-head button { width: 28px; height: 28px; border: 0; background: transparent; font-size: 18px; cursor: pointer; }
+.hint-card p { margin: 6px 0 0; font-size: 17px; line-height: 1.5; color: #3d3220; }
+/* phones: bottom corners belong to Teach me and the hint button, so these sit under the toolbar */
+@media (max-width: 600px) {
+  .deeper-btn { left: 16px; right: 16px; bottom: auto; top: calc(var(--tb-h) + var(--safe-top) + 62px); max-width: none; justify-content: center; }
+  .replay-btn { left: 16px; bottom: auto; top: calc(var(--tb-h) + var(--safe-top) + 116px); }
+  .hint-card { right: 16px; left: 16px; width: auto; bottom: calc(140px + var(--safe-bottom)); }
+}
+#editor.drawing ~ .deeper-btn, #editor.drawing ~ .replay-btn { display: none; }

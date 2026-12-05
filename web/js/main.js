@@ -370,15 +370,58 @@ app.reportDiagram = async (query, r, { verdicts, topicOk }) => {
 };
 
 // Used by the magic writer when an answer runs past the bottom of the page.
-app.addPageAfterCurrent = async fromPage => {
+// follow = the learner is looking at the answer's page; otherwise the answer continues without moving them.
+app.addPageAfterCurrent = async (fromPage, follow = true) => {
   const idx = app.nb.pageIds.indexOf(fromPage.id);
   const next = app.nb.pageIds[idx + 1];
   const nextPage = next && await getPage(next);
-  if (nextPage && !nextPage.strokes.length) { await goToPage(idx + 1); return nextPage; }
+  if (nextPage && !nextPage.strokes.length) { if (follow) await goToPage(idx + 1); else answerContinues(idx + 1); return nextPage; }
+  const curId = editor.page?.id;
   const page = await insertPage(idx + 1, fromPage.template);
-  await goToPage(idx + 1);
+  if (follow) await goToPage(idx + 1);
+  else { app.pageIdx = Math.max(0, app.nb.pageIds.indexOf(curId)); $('#page-ind').textContent = `${app.pageIdx + 1} / ${app.nb.pageIds.length}`; $('#next-page').disabled = app.pageIdx >= app.nb.pageIds.length - 1; answerContinues(idx + 1); }
   return page;
 };
+function answerContinues(i) { toast(`The answer continues on page ${i + 1} →`, 5000); }
+
+// ---------------------------------------------------------------- diagram highlights, "Show me again", "Go deeper"
+
+const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || settings.get('animations') === false;
+app.glow = (g, page) => {
+  if (reduceMotion() || editor.page !== page) return;
+  const [x, y] = editor.pageToClient(g.x, g.y);
+  const ring = h('div', { class: 'glow-ring', style: { left: `${x}px`, top: `${y}px` } });
+  document.body.append(ring);
+  setTimeout(() => ring.remove(), 2600);
+};
+let replayTimer = null;
+app.offerReplay = page => {
+  const b = $('#replay-btn');
+  b.classList.remove('hidden');
+  b.onclick = () => replayGlows(page);
+  clearTimeout(replayTimer); replayTimer = setTimeout(() => b.classList.add('hidden'), 30000);
+};
+async function replayGlows(page) {
+  $('#replay-btn').classList.add('hidden');
+  for (const g of page.glows || []) {
+    if (editor.page !== page) return;
+    editor.follow?.(g.y); app.glow(g, page); app.narrate(g.text);
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+app.offerDeeper = text => {
+  const b = $('#deeper-btn');
+  $('#deeper-text').textContent = text;
+  b.classList.remove('hidden');
+  b.onclick = () => { b.classList.add('hidden'); runAsk({ question: `Go deeper: ${text}`, quiet: true, fresh: true }); };
+};
+app.showHintCard = (text, n) => {
+  $('#hint-card-n').textContent = `Hint ${Math.min(3, n)} of 3`;
+  $('#hint-card-text').textContent = text;
+  $('#hint-card').classList.remove('hidden');
+  app.narrate('Hint. ' + text);
+};
+$('#hint-card-x').onclick = () => $('#hint-card').classList.add('hidden');
 
 function renderPagesPanel() {
   const list = $('#pages-list');
@@ -593,6 +636,7 @@ function checkVision() {
 // ---------------------------------------------------------------- Start: read the handwritten question
 
 async function runAsk(opts) {
+  for (const id of ['#deeper-btn', '#replay-btn', '#hint-card']) if (opts?.request !== 'hint' || id !== '#hint-card') $(id).classList.add('hidden');
   if (writer.busy) writer.stop(); // a new question interrupts; the conversation so far is kept
   if (account.hosted) {
     if (!(await account.token())) return showAuth('Please sign in again.');

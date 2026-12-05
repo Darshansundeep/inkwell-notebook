@@ -1,6 +1,8 @@
 // Inkwell admin panel: models and keys, users and quotas, invites, settings, usage and cost.
 import { $, $$, h, toast, fmtDate, showLogin as loginName } from './util.js';
 import { account } from './account.js';
+import { CURRICULUM } from './curriculum.js';
+import { checkDiagram } from './verify.js';
 
 let cur = { currency: 'USD', fx: 1 };
 const money = v => {
@@ -373,8 +375,19 @@ async function diagrams() {
   const file = h('input', { class: 'a-search', style: { maxWidth: '360px', backgroundImage: 'none', paddingLeft: '12px' }, placeholder: 'Commons file, e.g. Heart diagram-en.svg' });
   const statusPill = r => h('span', { class: 'pill-status ' + (r.status === 'pinned' || r.status === 'auto' ? 'on' : r.status === 'blocked' ? 'bad' : 'off') },
     { auto: 'Found', pinned: 'Pinned', blocked: 'Blocked', none: 'Not found' }[r.status] || r.status);
+  const keyOf = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(w => !['the', 'a', 'an', 'of', 'diagram'].includes(w)).join('-').slice(0, 80);
+  const have = new Map(rows.map(r => [r.key, r]));
+  const readyCount = CURRICULUM.filter(([, search]) => { const r = have.get(keyOf(search)); return r && (r.status === 'auto' || r.status === 'pinned'); }).length;
+  const log = h('div', { class: 'prep-log' });
+  const bar = h('i', { style: { width: `${Math.round(readyCount / CURRICULUM.length * 100)}%` } });
+  const status = h('span', {}, `${readyCount} of ${CURRICULUM.length} common topics ready`);
+  const startBtn = h('button', { class: 'btn primary' }, prep.running ? 'Pause' : 'Prepare library');
+  startBtn.onclick = () => { prep.running = !prep.running; startBtn.textContent = prep.running ? 'Pause' : 'Prepare library'; if (prep.running) prepareLoop(keyOf, log, status, bar).catch(e => toast(e.message)); };
   $('#a-body').replaceChildren(
     h('h2', {}, 'Diagrams'),
+    h('div', { class: 'card' }, h('h3', {}, 'Prepare the library'),
+      h('p', { class: 'card-sub' }, `Finds, converts and AI-checks diagrams for ${CURRICULUM.length} common school topics ahead of time, slowly and politely, so learners get a ready, checked diagram instantly. Keep this tab open while it runs; it pauses by itself when Wikimedia asks it to.`),
+      h('div', { class: 'home-meter prep-meter' }, bar), h('div', { class: 'a-row', style: { alignItems: 'center', marginBottom: 0 } }, status, h('div', { class: 'spacer' }), startBtn), log),
     h('p', { class: 'lead' }, 'Real textbook diagrams found on Wikimedia Commons the first time a topic is taught, converted to ink and shared by all learners. Block a poor one to search again, or pin a specific Commons file for a topic.'),
     h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(3, 1fr)' } },
       tile('Topics with a diagram', n(found.length), `${n(rows.length - found.length)} not found or blocked`),
@@ -401,6 +414,44 @@ async function diagrams() {
           r.source_title ? h('button', { class: 'btn sm', title: 'Reject this file and search again next time', onclick: run(async () => { await api('diagram_block', { key: r.key }); toast('Blocked. A different diagram will be found next time.'); render(); }) }, 'Find another') : null,
           h('button', { class: 'btn sm ghost danger', onclick: run(async () => { await api('diagram_delete', { key: r.key }); render(); }) }, 'Remove')))))))
       : h('div', { class: 'a-empty' }, 'No diagrams yet. They appear here the first time a learner is taught a topic with a textbook figure.'));
+}
+
+// The "Prepare library" loop: one topic at a time, waits whenever Wikimedia asks, AI-checks each new diagram.
+const prep = { running: false };
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function prepareLoop(keyOf, log, status, bar) {
+  const line = (t, cls = '') => { log.prepend(h('div', { class: cls }, `${new Date().toLocaleTimeString()} · ${t}`)); while (log.children.length > 12) log.lastChild.remove(); };
+  const provider = account.provider();
+  let done = 0;
+  for (const [name, search, labels] of CURRICULUM) {
+    if (!prep.running) { line('Paused.'); return; }
+    let res;
+    for (;;) {
+      res = await api('diagram_prepare', { search, labels });
+      if (res.status !== 'busy') break;
+      const wait = Math.max(30000, (res.until || 0) - Date.now());
+      line(`Wikimedia asked us to pause. Continuing at ${new Date(Date.now() + wait).toLocaleTimeString()}…`, 'muted');
+      for (let t = 0; t < wait && prep.running; t += 5000) await pause(5000);
+      if (!prep.running) { line('Paused.'); return; }
+    }
+    if (res.status === 'found') {
+      line(`${name}: found "${res.title}" (${res.labels} labels). Checking labels…`);
+      try {
+        const r = await fetch(`/api/diagram?q=${encodeURIComponent(search)}&labels=${encodeURIComponent(labels.join('|'))}`, { headers: { authorization: `Bearer ${await account.token()}` }, cache: 'no-store' });
+        const d = (await r.json()).diagram;
+        if (d) {
+          const chk = await checkDiagram(provider, d, { topic: search, want: labels });
+          await fetch('/api/diagram', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' }, body: JSON.stringify({ q: search, verdicts: chk.verdicts, topicOk: chk.topicOk, source: d.source?.title || '' }) });
+          const ok = Object.values(chk.verdicts).filter(Boolean).length;
+          line(chk.topicOk ? `${name}: ${ok} of ${chk.checked} labels confirmed.` : `${name}: the AI says this is not a diagram of ${name}; set aside.`, chk.topicOk ? 'good' : 'bad');
+        }
+      } catch (e) { line(`${name}: saved, but the AI check could not run (${e.message}). It will be checked when first used.`, 'muted'); }
+      await pause(6000); // gentle with Wikimedia
+    } else if (res.status === 'none') { line(`${name}: no suitable textbook diagram; lessons will draw one from the kit.`, 'muted'); await pause(4000); }
+    done++;
+    status.textContent = `${name} done (${done} of ${CURRICULUM.length} looked at this run)`;
+  }
+  prep.running = false; line('Library prepared.', 'good'); render();
 }
 
 // ---------------------------------------------------------------- settings

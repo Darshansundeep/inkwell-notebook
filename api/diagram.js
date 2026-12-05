@@ -36,12 +36,12 @@ export async function fetchCommonsFile(title) {
 }
 
 // When Wikimedia asks us to pause, every server instance pauses until then (saved in settings).
-async function commonsPaused() {
+export async function commonsPaused() {
   const until = +(await getSettings().catch(() => ({}))).wikimedia_busy_until || 0;
   setCommonsBusyUntil(until);
   return until > Date.now();
 }
-const notePaused = e => e instanceof BusyError && e.until > Date.now() + 30000
+export const notePaused = e => e instanceof BusyError && e.until > Date.now() + 30000
   ? db('settings', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key: 'wikimedia_busy_until', value: e.until } }).catch(() => {}) : null;
 
 export const GET = handle(async request => {

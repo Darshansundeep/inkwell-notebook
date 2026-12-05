@@ -391,8 +391,11 @@ function sketch(hand, d, availW) {
 }
 
 // Labels in columns beside a drawing, each with a pointer line to its part (anchors in layout coords).
+// While a diagram is laid out, the labelled points are collected so lessons can highlight them.
+let collecting = null;
 function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
   let bottom = 0;
+  for (const l of labels) collecting?.push({ text: l.text, x: l.ax, y: l.ay });
   const sides = { left: [], right: [] };
   for (const l of labels) (l.ax < ox + drawW / 2 ? sides.left : sides.right).push(l);
   const xh = 18, gapY = 46;
@@ -595,7 +598,9 @@ export function layoutDiagram(hand, part, availW) {
   let kind = String(part.kind || part.diagram || '').toLowerCase().replace(/[\s-]/g, '_');
   if (!KINDS[kind]) kind = part.shapes ? 'sketch' : part.nodes ? 'flowchart' : part.branches ? 'mindmap' : part.events ? 'timeline' : part.jumps ? 'numberline' : part.values ? 'bars' : part.rows ? 'table' : '';
   if (!KINDS[kind]) return null;
-  const ops = KINDS[kind](hand, part, availW);
+  collecting = [];
+  let ops;
+  try { ops = KINDS[kind](hand, part, availW); } finally { var anchors = collecting; collecting = null; }
   if (!ops || !ops.length) return null;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const o of ops) for (let i = 0; i < o.pts.length; i += 2) {
@@ -608,7 +613,7 @@ export function layoutDiagram(hand, part, availW) {
     o.k = k;
   }
   ops.sort((a, b) => a.phase - b.phase);
-  return { ops, w, h: (y1 - y0) * k };
+  return { ops, w, h: (y1 - y0) * k, anchors: anchors.map(a => ({ text: a.text, x: (a.x - x0) * k + dx, y: (a.y - y0) * k })) };
 }
 
 // A five-pointed star outline centred on (cx, cy), drawn in one stroke.

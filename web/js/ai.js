@@ -107,7 +107,7 @@ export class MagicWriter {
     const lines = freeLines >= fullLines * 0.45 ? freeLines : fullLines;
     const sc = hand.scale(base.xh * phoneK);
     const chars = Math.round((RIGHT - MARGIN_X) / (hand.measure('the quick brown fox jumps', sc) / 25));
-    const space = `\n\nSPACE: the answer (or each section of a multi-part answer) must fit on ONE notebook page: about ${lines} handwritten lines of about ${chars} characters each, and the diagram uses roughly 6-9 of those lines. Keep within it.`;
+    const space = `\n\nSPACE: the answer (or each section of a multi-part answer) must fit on ONE notebook page: about ${lines} handwritten lines of about ${chars} characters each, and the diagram uses roughly 6-9 of those lines. Keep within it: teach the core idea on this one page. If there is clearly more worth learning, end with {"type":"deeper","text":"<what a next page would cover, max 8 words>"} instead of writing more.`;
 
     this.app.aiStatus(resume ? 'Continuing' : interrupt ? 'Reading what you wrote' : 'Thinking');
     this.loop();
@@ -198,6 +198,17 @@ export class MagicWriter {
     }
     const drawPart = parts.find(p => String(p.type || '').toLowerCase() === 'draw');
     if (drawPart) s.drawAfter = String(drawPart.subject || drawPart.text || '');
+    const deeper = parts.find(p => String(p.type || '').toLowerCase() === 'deeper');
+    if (deeper) s.deeper = String(deeper.text || deeper.topic || '').slice(0, 80);
+    // Hints appear in a card by the question instead of being written (often onto a new page).
+    if (s.request === 'hint') {
+      const hint = parts.find(p => String(p.type || '').toLowerCase() === 'hint');
+      if (hint?.text) {
+        this.record(parts, page, s);
+        this.app.showHintCard?.(String(hint.text), this.app.lesson()?.hints || 1);
+        s.done = true; s.readyDone(); s.silent = true; this.finish(); return;
+      }
+    }
     if (!s.resume) this.record(parts, page, s);
     const secs = sections(parts);
     if (!secs.length) { s.done = true; s.allParts = parts; s.readyDone(); this.finish(); return; } // error or empty answer: never hang
@@ -397,8 +408,19 @@ Read their writing in that context and decide:
 
   newPage(s) {
     if (s.planning) { s.overflow = true; return; }
+    this.note(s, 'continued on the next page →', RIGHT, BOTTOM + 52 * s.k, 'right');
     s.queue.push({ type: 'page' });
     s.y = s.g.top;
+    this.note(s, '…continued', MARGIN_X, s.g.top - s.g.step * 0.9, 'left');
+  }
+  // A small grey note at a fixed place on the page.
+  note(s, text, x, y, align) {
+    const sc = s.hand.scale(s.g.xh * 0.78), w = s.hand.measure(text, sc);
+    for (const st of s.hand.line(text, align === 'right' ? x - w : x, y, sc)) this.enqueue(s, st, { color: this.ink(s, 'grey'), size: 1.6 });
+  }
+  glow(s, g) {
+    (s.page.glows ||= []).push({ x: Math.round(g.x), y: Math.round(g.y), text: g.text });
+    this.app.glow?.(g, s.page);
   }
 
   enqueue(s, pts, { color = s.color, size = 2.7, mul = 1, page = null } = {}) {
@@ -449,8 +471,19 @@ Read their writing in that context and decide:
     if (type === 'mark') return this.layoutMarkNote(s, part);
     if (type === 'trace') return this.layoutTrace(s, part);
     if (type === 'diagram' || part.kind) return this.layoutDiagram(s, part);
+    if (type === 'deeper') return;
     const text = String(part.text ?? part.content ?? (type === 'section' ? part.title : '') ?? '').trim();
     if (!text) return;
+    // As the explanation names a labelled part, that part glows on the diagram (like a teacher pointing).
+    if (s.anchors?.length && !/^(heading|title|section)$/.test(type)) {
+      const low = ' ' + text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ') + ' ';
+      let n = 0;
+      for (const a of s.anchors) {
+        if (a.used || n >= 3) continue;
+        const name = a.text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (name.length > 2 && (low.includes(' ' + name + ' ') || low.includes(' ' + name + 's ') || low.includes(' ' + name.replace(/s$/, '') + ' '))) { s.queue.push({ type: 'glow', x: a.x, y: a.y, text: a.text }); a.used = true; n++; }
+      }
+    }
     s.queue.push({ type: 'say', text });
     if (type === 'heading' || type === 'title' || type === 'section') {
       if (s.y > s.g.top + s.g.step * 0.5 && !s.g.practice) s.y = snap(s, s.y + s.g.step * 0.5);
@@ -480,6 +513,7 @@ Read their writing in that context and decide:
     if (top + dh > BOTTOM) {
       if (s.planning || top > s.g.top + s.g.step) { this.newPage(s); top = s.g.top - lift; }
     }
+    for (const a of d.anchors || []) (s.anchors ||= []).push({ text: a.text, x: a.x * s.k + MARGIN_X, y: a.y * s.k + top });
     this.pause(s, 300);
     let phase = d.ops[0]?.phase;
     for (const op of d.ops) {
@@ -715,12 +749,13 @@ Read their writing in that context and decide:
         if (!next) break;
         if (next.type === 'page') {
           s.paging = true;
-          s.page = await this.app.addPageAfterCurrent(s.page);
+          s.page = await this.app.addPageAfterCurrent(s.page, this.editor.page === s.page);
           s.paging = false;
           return;
         }
         if (next.type === 'say') { this.app.narrate(next.text); continue; }
         if (next.type === 'part') { s.partNow = next.part; continue; }
+        if (next.type === 'glow') { this.glow(s, next); continue; }
         if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } continue; }
         if (next.type === 'pause') {
           if (s.instant) continue;
@@ -762,12 +797,13 @@ Read their writing in that context and decide:
       s.queue.shift();
       if (next.type === 'page') {
         s.paging = true;
-        s.page = await this.app.addPageAfterCurrent(s.page);
+        s.page = await this.app.addPageAfterCurrent(s.page, this.editor.page === s.page);
         s.paging = false;
         return;
       }
       if (next.type === 'say') this.app.narrate(next.text);
       else if (next.type === 'part') s.partNow = next.part;
+      else if (next.type === 'glow') this.glow(s, next);
       else if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } }
       else if (next.type === 'pause') { s.pauseLeft = next.ms * s.pace.pause; return; }
     }
@@ -860,6 +896,9 @@ Read their writing in that context and decide:
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
     }
     this.app.aiStatus(null);
+    if (s.page?.glows?.length) this.app.queueSave?.(s.page);
+    if (s.deeper && !s.silent) this.app.offerDeeper?.(s.deeper);
+    if (s.page?.glows?.length && !s.silent) this.app.offerReplay?.(s.page);
     if (s.drawAfter != null) { const subj = s.drawAfter; setTimeout(() => this.app.startDrawing?.(subj), 400); return; }
     if (s.silent) return;
     if (s.choice?.length) this.app.offerChoice?.(s.choice);

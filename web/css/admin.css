@@ -81,3 +81,7 @@ code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 
 /* admin on phones: the later desktop column rule must not win over the narrow-screen one */
 @media (max-width: 900px) { #a-main { grid-template-columns: minmax(0, 1fr); } }
+
+.prep-meter { margin: 6px 0 12px; height: 8px; }
+.prep-log { margin-top: 12px; display: grid; gap: 4px; font-size: 13.5px; max-height: 260px; overflow: auto; }
+.prep-log .good { color: #1f7a45; } .prep-log .bad { color: #b3261e; } .prep-log .muted { color: #77736b; }
