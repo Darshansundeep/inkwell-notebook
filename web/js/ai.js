@@ -620,6 +620,7 @@ Read their writing in that context and decide:
   // ---------------------------------------------------------------- layout
 
   newPage(s) {
+    s.side = null;
     if (s.planning) { s.overflow = true; return; }
     this.note(s, 'continued on the next page →', RIGHT, BOTTOM + 52 * s.k, 'right');
     s.queue.push({ type: 'page' });
@@ -651,7 +652,15 @@ Read their writing in that context and decide:
   layoutText(s, text, { xh = s.g.xh, indent = 0, color, size = 2.7, bullet = false } = {}) {
     const sc = s.hand.scale(xh);
     const x0 = MARGIN_X + indent;
-    const lines = s.hand.wrap(text, RIGHT - x0, sc);
+    let lines = s.hand.wrap(text, (s.side ? s.side.right : RIGHT) - x0, sc);
+    if (s.side) {
+      // Lines that fit beside the picture use the narrow column; the rest is re-wrapped full width.
+      const step = s.g.step, beside = Math.max(0, Math.ceil((s.side.until - s.y) / step));
+      if (lines.length > beside) {
+        const rest = lines.slice(beside).map(l => l.text).join(' ');
+        lines = [...lines.slice(0, beside), ...s.hand.wrap(rest, RIGHT - x0, sc)];
+      }
+    }
     const space = s.hand.adv(' ', sc);
     lines.forEach((l, i) => {
       if (s.y > BOTTOM) this.newPage(s);
@@ -677,6 +686,7 @@ Read their writing in that context and decide:
   layoutPart(s, part) {
     const type = String(part.type || '').toLowerCase();
     if (type === 'memory' || type === 'question') return;
+    if (s.side && !/^(text|bullet|step|list|point)$/.test(type)) { s.y = Math.max(s.y, s.side.until); s.side = null; }
     if (type === 'feedback' || type === 'verdict') return this.layoutFeedback(s, part);
     if (type === 'score' || type === 'grade') return this.layoutScore(s, part);
     if (type === 'check' || type === 'quiz') return this.layoutCheck(s, part);
@@ -722,21 +732,28 @@ Read their writing in that context and decide:
     // On phones the writing is scaled up a lot to stay readable; diagram labels are scaled up less, so the
     // picture itself keeps most of the width (otherwise a heart ends up a few centimetres wide).
     const dk = s.k > 1.3 ? Math.max(1.3, s.k * 0.68) : s.k;
-    try { d = layoutDiagram(s.hand, part, avail / dk); } catch (e) { console.warn('diagram failed', e, part); }
+    // Side by side (iPad and wider): a picture with parts to point at sits on the right and the explanation
+    // is written beside it, so the part that lights up and the sentence naming it are seen together.
+    // Phones are too narrow: there the picture is pinned at the top while the text is written (main.js).
+    const pointable = /^(scene|template|sketch|drawing|picture|illustration|labelled|labeled|real|textbook|photo)$/i.test(String(part.kind || '')) && !s.g.practice;
+    const side = pointable && s.k <= 1.3 && !s.noSide;
+    if (s.side) { s.y = Math.max(s.y, s.side.until); s.side = null; }
+    try { d = layoutDiagram(s.hand, part, (side ? avail * 0.6 : avail) / dk); } catch (e) { console.warn('diagram failed', e, part); }
     if (!d) return;
+    const xoff = side ? RIGHT - d.w * dk : MARGIN_X;
     const lift = s.g.practice ? 100 * s.k : s.g.step - 26 * s.k;
     let top = s.y - lift;
     const dh = d.h * dk;
     if (top + dh > BOTTOM) {
       if (s.planning || top > s.g.top + s.g.step) { this.newPage(s); top = s.g.top - lift; }
     }
-    for (const a of d.anchors || []) (s.anchors ||= []).push({ text: a.text, x: a.x * dk + MARGIN_X, y: a.y * dk + top });
+    for (const a of d.anchors || []) (s.anchors ||= []).push({ text: a.text, x: a.x * dk + xoff, y: a.y * dk + top });
     this.pause(s, 300);
     let phase = d.ops[0]?.phase;
     for (const op of d.ops) {
       if (op.phase !== phase) { this.pause(s, 350); phase = op.phase; } // shapes, then arrows, then labels
       const pts = op.pts;
-      for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * dk + MARGIN_X; pts[i + 1] = pts[i + 1] * dk + top; }
+      for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * dk + xoff; pts[i + 1] = pts[i + 1] * dk + top; }
       // Lines and boxes are drawn a bit faster than lettering, like a teacher sketching.
       const inkBlack = /sketch|drawing|picture|illustration|label|real|textbook|photo|scene|template/i.test(String(part.kind || '')) && !op.text;
       const color = op.grey ? this.ink(s, 'grey') : inkBlack ? (s.board ? '#f4f1e6' : '#24221e') : undefined;
@@ -745,6 +762,14 @@ Read their writing in that context and decide:
       this.enqueue(s, pts, { size: (op.text ? (op.grey ? 1.6 : 2.4) : op.thin ? 1.2 : 2.4 * (op.weight || 1)) * Math.max(0.75, op.k), mul, ...(color ? { color } : {}) });
     }
     this.pause(s, 700);
+    const textW = xoff - 36 * s.k - MARGIN_X;
+    if (side && textW > (RIGHT - MARGIN_X) * 0.3) {
+      // The text column beside the picture, down to its bottom; then full width again.
+      s.side = { right: xoff - 36 * s.k, until: snap(s, top + dh + s.g.step * 0.6) };
+      return;
+    }
+    // Phones: the picture is pinned under the toolbar while the explanation below it is written.
+    if (pointable && s.k > 1.3) s.queue.push({ type: 'pin', rect: { top: top - 10, bottom: top + dh + 10, left: Math.max(0, MARGIN_X - 40), right: Math.min(PAGE_W, MARGIN_X + d.w * dk + 60) } });   // room for the longest labels
     s.y = snap(s, top + dh + s.g.step * 0.6);
   }
 
@@ -974,6 +999,7 @@ Read their writing in that context and decide:
         if (next.type === 'say') { this.app.narrate(next.text); continue; }
         if (next.type === 'part') { s.partNow = next.part; this.partStarted(s, next.part); continue; }
         if (next.type === 'glow') { this.glow(s, next); continue; }
+        if (next.type === 'pin') { this.app.pinPicture?.(s.page, next.rect); continue; }
         if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } continue; }
         if (next.type === 'pause') {
           if (s.instant) continue;
@@ -1022,6 +1048,7 @@ Read their writing in that context and decide:
       if (next.type === 'say') this.app.narrate(next.text);
       else if (next.type === 'part') { s.partNow = next.part; this.partStarted(s, next.part); }
       else if (next.type === 'glow') this.glow(s, next);
+      else if (next.type === 'pin') this.app.pinPicture?.(s.page, next.rect);
       else if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } }
       else if (next.type === 'pause') { s.pauseLeft = next.ms * s.pace.pause; return; }
     }

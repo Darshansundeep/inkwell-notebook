@@ -851,3 +851,20 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
   .after-bar #feedback > span { width: 100%; text-align: center; }
   .after-bar .deeper-btn { justify-content: center; }
 }
+
+/* phones: the lesson picture pinned under the toolbar while its explanation is written */
+.pin-pic { position: absolute; z-index: 5; top: 8px; left: 50%; transform: translate(-50%, -12px); opacity: 0; pointer-events: none;
+  background: #fffdf8; border-radius: 16px; padding: 8px 10px; box-shadow: 0 12px 28px rgba(28, 24, 16, .22); transition: opacity .2s, transform .2s; }
+.pin-pic.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.pin-pic canvas { display: block; }
+.pin-x { position: absolute; top: 4px; right: 6px; width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(28, 24, 16, .06); font-size: 18px; cursor: pointer; }
+.pin-glow { position: absolute; }
+
+.pin-pic { left: auto; right: 10px; transform: translateY(-12px); padding: 6px 30px 6px 6px; border-radius: 14px; }
+.pin-pic.show { transform: none; }
+.pin-x { top: 2px; right: 2px; width: 26px; height: 26px; font-size: 16px; }
+
+.pin-chip { display: none; border: 0; background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: var(--accent, #2b55c9); padding: 4px 6px; cursor: pointer; }
+.pin-pic.mini { padding: 4px 8px; border-radius: 999px; }
+.pin-pic.mini canvas, .pin-pic.mini .pin-x { display: none; }
+.pin-pic.mini .pin-chip { display: block; }

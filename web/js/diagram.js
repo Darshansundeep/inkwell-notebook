@@ -152,12 +152,11 @@ function flowchart(hand, d, availW) {
     return Math.max(...nodes.map(n => n.x + n.w)) - Math.min(...nodes.map(n => n.x));
   };
   const ops0 = [];
-  let dir = String(d.direction || '').toUpperCase() === 'LR' ? 'LR' : 'TB';
-  const w1 = place(dir);
-  if (w1 > availW) {
-    const other = dir === 'LR' ? 'TB' : 'LR';
-    if (place(other) < w1) dir = other; else place(dir);
-  }
+  // Steps run left to right when they all fit in one row (saves height, so text and picture are seen
+  // together); otherwise top to bottom. Never wrapped into several rows. A "made of" stack stays vertical.
+  let dir = /^(line|plain|none)$/i.test(String(d.connector || '')) && String(d.direction || '').toUpperCase() !== 'LR' ? 'TB' : 'LR';
+  if (dir === 'LR' && place('LR') > availW) dir = 'TB';
+  place(dir);
 
   if (ring) {
     for (const e of edges) e.back = false;
@@ -352,7 +351,7 @@ function sketch(hand, d, availW) {
   const shapes = (d.shapes || d.parts || d.elements || d.paths || []).slice(0, 160).flatMap(s => (s && s.kit ? expandKit(s) || [] : [s]));
   const labels = (d.labels || d.callouts || []).slice(0, 10).map(l => ({ text: str(l.text ?? l.label ?? l.name), x: num(l.x ?? l.at?.[0]), y: num(l.y ?? l.at?.[1]) })).filter(l => l.text);
   if (!shapes.length) return null;
-  const labelW = 210;
+  const labelW = Math.max(130, Math.min(210, availW * 0.2));   // narrower label columns when the picture sits beside text
   const detailed = shapes.some(s => s.d);
   const drawW = Math.min(availW - (labels.length ? labelW * 2 + 60 : 0), detailed ? 700 : 620);
   const k = drawW / W, ox = labels.length ? labelW + 30 : 0, oy = 0;

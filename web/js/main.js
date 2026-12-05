@@ -13,7 +13,7 @@ import { findDiagram } from './realdiagram.js';
 import { DrawLesson } from './drawlesson.js';
 import { SUBJECTS, thumbSVG, findSubject, subjectFromSpec } from './drawlib.js';
 import { makeDrawing } from './drawdesign.js';
-import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds, inkLines, isDark } from './ink.js';
+import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, drawStrokes, renderPage, strokesImage, unionBounds, inkLines, isDark } from './ink.js';
 
 const TEMPLATES = [
   ['lined', 'Ruled', 'Everyday notes'], ['blank', 'Plain', 'Draw freely'], ['fourline', '4-line', 'Handwriting practice'],
@@ -136,7 +136,7 @@ window.addEventListener('pagehide', () => flushSave());
 // ---------------------------------------------------------------- library
 
 async function showLibrary() {
-  cancelDesign();
+  cancelDesign(); unpin();
   writer.stop();
   draw.stop();
   editor.clearSelection();
@@ -251,7 +251,9 @@ async function openNotebook(id) {
   await goToPage(Math.min(nb.lastPage || 0, nb.pageIds.length - 1));
   // An answer that was cut off (reload, app closed): offer to ask the same question again.
   const pend = nb.pendingAsk;
-  if (pend && !writer.busy && Date.now() - pend.at < 7 * 864e5) {
+  // Only where it was asked (another device may still be writing that answer), and not while it may still be
+  // arriving (a page reload during an answer is offered at once).
+  if (pend && !writer.busy && pend.device === deviceId() && Date.now() - pend.at < 7 * 864e5) {
     delete nb.pendingAsk; store.putNotebook(nb);
     if (pend.q) showPop({ title: 'Your last question was cut off', text: `"${pend.q.slice(0, 120)}"`, ttl: 20000,
       actions: [{ label: 'Ask it again', primary: true, run: () => runAsk({ question: pend.q, anchorY: editor.contentBottom() }) }, { label: 'Not now' }] });
@@ -348,9 +350,14 @@ app.setLesson = l => {
 // app closing can be asked again. A "Your turn" question planned but never written is not waiting.
 app.notePendingAsk = ask => {
   if (!app.nb) return;
-  if (ask) app.nb.pendingAsk = { ...ask, at: Date.now() }; else if (!app.nb.pendingAsk) return; else delete app.nb.pendingAsk;
+  if (ask) app.nb.pendingAsk = { ...ask, at: Date.now(), device: deviceId() }; else if (!app.nb.pendingAsk) return; else delete app.nb.pendingAsk;
   store.putNotebook(app.nb);
 };
+function deviceId() {
+  let id = localStorage.getItem('inkwell.device');
+  if (!id) { id = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('inkwell.device', id); } catch { /* private mode */ } }
+  return id;
+}
 function settleInterrupted(nb) {
   if (!nb || writer.busy) return false;
   let changed = false;
@@ -440,7 +447,49 @@ function answerContinues(i) { toast(`The answer continues on page ${i + 1} →`,
 // ---------------------------------------------------------------- diagram highlights, "Show me again", "Go deeper"
 
 const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || settings.get('animations') === false;
+// Phones: a picture with parts is pinned under the toolbar while the explanation below it is written, so
+// the part that lights up and the sentence naming it are seen together. It shows only while the real
+// picture is scrolled out of view.
+let pin = null;
+function unpin() { if (pin) { pin.wrap.remove(); pin = null; } }
+app.pinPicture = (page, rect) => {
+  unpin();
+  const cv = h('canvas');
+  const wrap = h('div', { class: 'pin-pic' }, cv,
+    h('button', { class: 'pin-x', type: 'button', title: 'Make the picture small', 'aria-label': 'Make the picture small', onclick: e => { e.stopPropagation(); if (pin) pin.open = false; } }, '×'),
+    h('button', { class: 'pin-chip', type: 'button', onclick: () => { if (pin) pin.open = true; } }, 'Picture'));
+  ($('#editor .stage') || document.body).append(wrap);
+  pin = { page, rect, wrap, cv, pad: 0 };
+  const w = rect.right - rect.left, hgt = rect.bottom - rect.top, dpr = devicePixelRatio || 1;
+  const k = Math.min((Math.min(innerWidth, 560) * 0.62) / w, innerHeight * 0.2 / hgt);   // a compact card: the page under it stays readable
+  cv.width = Math.round(w * k * dpr); cv.height = Math.round(hgt * k * dpr);
+  cv.style.width = `${Math.round(w * k)}px`; cv.style.height = `${Math.round(hgt * k)}px`;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(k * dpr, 0, 0, k * dpr, -rect.left * k * dpr, -rect.top * k * dpr);
+  drawStrokes(ctx, page.strokes.filter(st => st.ai && st.b[1] < rect.bottom && st.b[3] > rect.top && st.b[0] < rect.right && st.b[2] > rect.left));
+  pin.k = k;
+  const follow = () => {
+    if (!pin || pin.wrap !== wrap) return;
+    if ($('#editor').classList.contains('hidden') || !app.nb?.pageIds.includes(page.id)) return unpin();
+    // Shown when the explanation has moved on: the picture scrolled out of view on its own page, or the lesson
+    // continues on the next pages (on a phone it usually does).
+    let show;
+    if (editor.page === page) { const [, yb] = editor.pageToClient(rect.left, rect.bottom); show = yb < ($('#editor .stage')?.getBoundingClientRect().top || 0) + 30; }
+    else { const d = app.nb.pageIds.indexOf(editor.page?.id) - app.nb.pageIds.indexOf(page.id); show = d >= 1 && d <= 3; }
+    // Large while the explanation is being written (parts glow on it); afterwards a small "Picture" button,
+    // so it never covers the "Your turn" question or the learner's answer.
+    wrap.classList.toggle('show', !!show);
+    wrap.classList.toggle('mini', !!show && !writer.busy && !pin.open);
+    requestAnimationFrame(follow);
+  };
+  requestAnimationFrame(follow);
+};
 app.glow = (g, page) => {
+  // Also on the pinned copy, when the part is in it.
+  if (pin && pin.page === page && pin.wrap.classList.contains('show') && g.x >= pin.rect.left && g.x <= pin.rect.right && g.y >= pin.rect.top && g.y <= pin.rect.bottom && !reduceMotion()) {
+    const r = h('div', { class: 'glow-ring pin-glow', style: { left: `${(g.x - pin.rect.left) * pin.k + pin.cv.offsetLeft}px`, top: `${(g.y - pin.rect.top) * pin.k + pin.cv.offsetTop}px` } });
+    pin.wrap.append(r); setTimeout(() => r.remove(), 2600);
+  }
   if (reduceMotion() || editor.page !== page) return;
   // The ring follows its point while the page scrolls or zooms (writing moves the view down).
   const ring = h('div', { class: 'glow-ring' });
@@ -699,7 +748,7 @@ function checkVision() {
 // ---------------------------------------------------------------- Start: read the handwritten question
 
 async function runAsk(opts) {
-  cancelDesign();
+  cancelDesign(); unpin();
   for (const id of ['#deeper-btn', '#replay-btn', '#hint-card']) if (opts?.request !== 'hint' || id !== '#hint-card') $(id).classList.add('hidden');
   if (writer.busy) writer.stop(); // a new question interrupts; the conversation so far is kept
   if (account.hosted) {
