@@ -3,7 +3,34 @@
 // says what each dot is on. Labels it does not confirm are not shown. Verdicts are saved with the
 // diagram, so each one is checked once and shared.
 import { streamText, PartParser } from './providers.js';
-import { candidateLabels } from './diagram.js';
+import { candidateLabels, layoutDiagram } from './diagram.js';
+
+// A lesson diagram as a picture (as the learner would see it), for the AI to judge.
+export function diagramImage(hand, part, width = 900) {
+  let d; try { d = layoutDiagram(hand, structuredClone(part), width); } catch { return null; }
+  if (!d) return null;
+  const pad = 24, c = document.createElement('canvas');
+  c.width = Math.ceil(width) + pad * 2; c.height = Math.ceil(d.h) + pad * 2;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.lineCap = g.lineJoin = 'round';
+  for (const o of d.ops) {
+    g.strokeStyle = o.text ? '#1f3f9f' : '#222'; g.lineWidth = o.thin ? 0.8 : o.text ? 1.8 : 1.6;
+    g.beginPath(); for (let i = 0; i < o.pts.length; i += 2) (i ? g.lineTo(o.pts[i] + pad, o.pts[i + 1] + pad) : g.moveTo(o.pts[i] + pad, o.pts[i + 1] + pad)); g.stroke();
+  }
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
+// The AI's own drawing, judged before a child sees it: does it clearly and correctly show the topic?
+const SKETCH_CHECK = `You check diagrams drawn for school lessons before a child sees them. Look at the picture and judge honestly:
+does it clearly and correctly show the topic named, as a textbook would, with each label on the right part? A vague or wrong picture is worse than none.
+Reply ONLY with one JSON line: {"type":"verdict","score":<1-10>,"why":"<one short reason>"}  (7+ = good, 5-6 = acceptable, 1-4 = unclear or wrong)`;
+export async function checkSketch(provider, image, topic, signal) {
+  const found = [], parser = new PartParser(p => found.push(p));
+  for await (const d of streamText(provider, { question: `Topic: ${String(topic).slice(0, 160)}`, image, history: [], system: SKETCH_CHECK, kind: 'check' }, signal)) parser.push(d);
+  parser.end();
+  const v = found.find(p => /verdict/i.test(p.type || ''));
+  return v && +v.score ? { score: +v.score, why: String(v.why || '') } : null;
+}
 
 export function checkImage(r, labels, size = 1000) {
   const k = size / Math.max(r.w, r.h), W = Math.round(r.w * k) + 40, H = Math.round(r.h * k) + 40;

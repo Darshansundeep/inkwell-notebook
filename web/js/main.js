@@ -378,6 +378,12 @@ app.realDiagram = async (query, want = []) => {
   return d;
 };
 
+// A lesson picture came from a weaker source: counted per topic for the admin's "needs a better picture" list.
+app.reportGap = async (topic, source, note = '') => {
+  if (!account.hosted || !topic) return;
+  fetch('/api/gap', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' }, body: JSON.stringify({ topic, source, note }) }).catch(() => {});
+};
+
 // Diagram check results are kept with the diagram so it is checked only once.
 app.reportDiagram = async (query, r, { verdicts, topicOk }) => {
   const key = query.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

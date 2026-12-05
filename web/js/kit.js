@@ -50,6 +50,17 @@ export const KIT = {
   cloud: { desc: 'cloud', parts: () => [S([...arc(-22, 6, 18, 16, 90, 270), ...arc(-2, -8, 22, 22, 180, 360), ...arc(24, 4, 18, 18, 250, 450), -22, 22])] },
   raindrops: { desc: 'falling rain', parts: () => Array.from({ length: 9 }, (_, i) => S(line(-36 + (i % 3) * 30 + (i > 2 ? 8 : 0), -40 + Math.floor(i / 3) * 30, -42 + (i % 3) * 30 + (i > 2 ? 8 : 0), -26 + Math.floor(i / 3) * 30))) },
   waves: { desc: 'water surface (waves)', parts: () => [S(Array.from({ length: 41 }, (_, i) => [-50 + i * 2.5, Math.sin(i / 3) * 5]).flat()), S(Array.from({ length: 41 }, (_, i) => [-50 + i * 2.5, 14 + Math.sin(i / 3 + 1) * 5]).flat())] },
+  // ---------------- everyday things (for pictures in process steps and cycles)
+  gear: { desc: 'gear wheel', parts: () => { const p = []; for (let i = 0; i < 10; i++) { const a0 = i * 36, a1 = a0 + 14, a2 = a0 + 22; p.push(...arc(0, 0, 40, 40, a0, a1, 3), ...arc(0, 0, 50, 50, a1, a2, 2)); } return [S([...p, p[0], p[1]]), S(circ(0, 0, 12))]; } },
+  fan: { desc: 'fan blades', parts: () => [S(circ(0, 0, 7)), ...[0, 120, 240].map(a => S([...curve(Math.cos(a * RAD) * 7, Math.sin(a * RAD) * 7, Math.cos((a + 40) * RAD) * 55, Math.sin((a + 40) * RAD) * 55, Math.cos((a + 20) * RAD) * 46, Math.sin((a + 20) * RAD) * 46), ...curve(Math.cos((a + 20) * RAD) * 46, Math.sin((a + 20) * RAD) * 46, Math.cos((a - 10) * RAD) * 30, Math.sin((a - 10) * RAD) * 30, Math.cos(a * RAD) * 7, Math.sin(a * RAD) * 7).slice(2)]))] },
+  house: { desc: 'house', parts: () => [S(line(-40, -2, 0, -42, 40, -2)), S(box(-32, -8, 32, 46)), S(box(-9, 18, 9, 46)), S(box(-26, 2, -12, 14)), S(box(12, 2, 26, 14))] },
+  person: { desc: 'person', parts: () => [S(circ(0, -34, 12)), S(line(0, -22, 0, 14)), S(line(-24, -8, 0, -14, 24, -8)), S(line(-16, 48, 0, 14, 16, 48))] },
+  drop: { desc: 'water drop', parts: () => [S([...curve(0, -46, 30, 0, 26, 18), ...arc(0, 18, 26, 26, 0, 180, 24).slice(2), ...curve(-26, 18, -30, 0, 0, -46).slice(2)], { closed: true })] },
+  flame: { desc: 'flame or fire', parts: () => [S([...curve(0, -48, 30, -10, 24, 18), ...arc(0, 18, 24, 26, 0, 180, 20).slice(2), ...curve(-24, 18, -24, -10, -6, -20).slice(2), ...curve(-6, -20, 4, -30, 0, -48).slice(2)]), S([...curve(0, -6, 12, 10, 8, 26), ...curve(8, 26, -10, 30, -8, 16).slice(2), ...curve(-8, 16, -6, 6, 0, -6).slice(2)])] },
+  car: { desc: 'car (side view)', parts: () => [S([-50, 12, -50, -4, -34, -6, -20, -26, 18, -26, 32, -6, 50, -2, 50, 12, 36, 12]), S(line(-22, 12, 22, 12)), S(circ(-29, 14, 9)), S(circ(29, 14, 9)), S(line(-16, -22, -10, -8, 26, -8, 16, -22))] },
+  factory: { desc: 'factory or power station', parts: () => [S([-48, 46, -48, -2, -24, -18, -24, -2, 0, -18, 0, -2, 24, -18, 24, 46, -48, 46]), S(box(30, -46, 42, 46)), S(box(-36, 14, -24, 26)), S(box(-12, 14, 0, 26)), S([...curve(36, -50, 44, -58, 38, -66)])] },
+  pipe: { desc: 'pipe or tube (horizontal)', parts: () => [S(line(-50, -8, 50, -8)), S(line(-50, 8, 50, 8))] },
+  phone: { desc: 'mobile phone', parts: () => [S(box(-22, -46, 22, 46)), S(box(-16, -36, 16, 30)), S(circ(0, 38, 3))] },
   tree: { desc: 'tree', parts: () => [S(line(-8, 48, -8, 9)), S(line(8, 48, 8, 9)), S(arc(0, -16, 30, 26, 105, 435, 48))] },
   // ---------------- laboratory
   beaker: { desc: 'beaker with liquid', parts: () => [S(line(-30, -44, -30, 44, 30, 44, 30, -44)), S(line(-30, -44, -36, -48)), F([-30, 4, 30, 4, 30, 44, -30, 44, -30, 4], 'light'), ...[-24, -12, 0, 12].map(y => S(line(18, y, 30, y)))] },

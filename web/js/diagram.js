@@ -3,7 +3,8 @@
 import { rand } from './util.js';
 import { parsePath, hatchPolygon } from './svgpath.js';
 import { bestPart } from './realdiagram.js';
-import { expandKit } from './kit.js';
+import { expandKit, KIT } from './kit.js';
+import { sceneSketch } from './scenes.js';
 
 const XH = 19; // x-height of diagram labels, page units
 
@@ -84,14 +85,18 @@ const str = v => (v == null ? '' : typeof v === 'string' ? v : String(v.label ??
 // ---------------------------------------------------------------- flowchart
 
 function flowchart(hand, d, availW) {
-  const nodes = (d.nodes || []).slice(0, 12).map((n, i) => ({ id: String(n.id ?? i), label: str(n.label ?? n.text ?? n.id) }));
+  const kitName = v => { const k = String(v || '').toLowerCase().replace(/[\s-]+/g, '_'); return KIT[k] ? k : null; };
+  const nodes = (d.nodes || d.steps || d.stages || []).slice(0, 12).map((n, i) => typeof n === 'string' ? { id: String(i), label: str(n) } : { id: String(n.id ?? i), label: str(n.label ?? n.text ?? n.name ?? n.id), icon: kitName(n.icon ?? n.kit ?? n.picture) });
   if (!nodes.length) return null;
   const byId = new Map(nodes.map(n => [n.id, n]));
   const edges = (d.edges || d.links || [])
     .map(e => ({ from: String(e.from ?? e.source), to: String(e.to ?? e.target), label: e.label ? str(e.label) : '' }))
     .filter(e => byId.has(e.from) && byId.has(e.to) && e.from !== e.to);
-
-  for (const n of nodes) { const m = measure(hand, n.label, 230, XH); n.m = m; n.w = Math.max(124, m.w + 46); n.h = m.h + 30; }
+  // A cycle is drawn as a ring; steps with no links given are joined in order (and round, for a cycle).
+  const ring = /cycle|ring|circle/i.test(`${d.kind || ''} ${d.layout || ''}`) && nodes.length >= 3;
+  if (!edges.length && nodes.length > 1) nodes.forEach((n, i) => { if (i < nodes.length - 1 || ring) edges.push({ from: n.id, to: nodes[(i + 1) % nodes.length].id, label: '' }); });
+  const ICON = 64;
+  for (const n of nodes) { const m = measure(hand, n.label, 230, XH); n.m = m; n.w = Math.max(n.icon ? 136 : 124, m.w + 46); n.h = m.h + 30 + (n.icon ? ICON + 8 : 0); }
 
   // Mark back edges (cycles), then rank nodes by longest path.
   const out = new Map(nodes.map(n => [n.id, []]));
@@ -146,6 +151,7 @@ function flowchart(hand, d, availW) {
     }
     return Math.max(...nodes.map(n => n.x + n.w)) - Math.min(...nodes.map(n => n.x));
   };
+  const ops0 = [];
   let dir = String(d.direction || '').toUpperCase() === 'LR' ? 'LR' : 'TB';
   const w1 = place(dir);
   if (w1 > availW) {
@@ -153,8 +159,20 @@ function flowchart(hand, d, availW) {
     if (place(other) < w1) dir = other; else place(dir);
   }
 
-  const ops = [];
-  for (const n of nodes) ops.push({ pts: roughRect(n.x, n.y, n.w, n.h), phase: 1 });
+  if (ring) {
+    for (const e of edges) e.back = false;
+    const N = nodes.length, maxW = Math.max(...nodes.map(n => n.w)), maxH = Math.max(...nodes.map(n => n.h));
+    const RX = Math.max(170, (maxW + 50) * N / (2 * Math.PI) + maxW * 0.25), RY = Math.max(120, RX * 0.62 + maxH * 0.25);
+    nodes.forEach((n, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / N; n.x = RX * Math.cos(a) - n.w / 2; n.y = RY * Math.sin(a) - n.h / 2; });
+    if (d.center || d.title) { const t = str(d.center || d.title); ops0.push(...textOps(hand, t, 0, -measure(hand, t, 200, XH * 1.1).h / 2, 200, XH * 1.1, 'center', 3).ops); }
+  }
+  const ops = ops0;
+  for (const n of nodes) {
+    ops.push({ pts: roughRect(n.x, n.y, n.w, n.h), phase: 1 });
+    if (n.icon) for (const sh of expandKit({ kit: n.icon, x: n.x + n.w / 2, y: n.y + 12 + ICON / 2, s: ICON }) || [])
+      for (const sub of parsePath(sh.d, 1.6)) ops.push({ pts: sub.pts, phase: 1 });
+    collecting?.push({ text: n.label, x: n.x + n.w / 2, y: n.y + n.h / 2 });
+  }
   const clip = (n, tx, ty, gap = 9) => {
     const cx = n.x + n.w / 2, cy = n.y + n.h / 2, dx = tx - cx, dy = ty - cy;
     const s = Math.min(dx ? (n.w / 2 + gap) / Math.abs(dx) : Infinity, dy ? (n.h / 2 + gap) / Math.abs(dy) : Infinity);
@@ -184,13 +202,13 @@ function flowchart(hand, d, availW) {
     }
     const [p, q] = path.slice(-2);
     ops.push({ pts: roughPoly(path, false, 1.2), phase: 2 });
-    ops.push({ pts: arrowHead(p[0], p[1], q[0], q[1]), phase: 2 });
+    if (!/^(line|plain|none)$/i.test(String(d.connector || ''))) ops.push({ pts: arrowHead(p[0], p[1], q[0], q[1]), phase: 2 });   // "connector":"line" = parts joined, no direction
     if (e.label) {
       const vertical = Math.abs(q[0] - p[0]) < Math.abs(q[1] - p[1]);
       ops.push(...textOps(hand, e.label, mid[0] + (vertical ? 12 : 0), mid[1] - (vertical ? 18 : 44), 230, XH * 0.78, vertical ? 'left' : 'center', 4).ops);
     }
   }
-  for (const n of nodes) ops.push(...textOps(hand, n.label, n.x + n.w / 2, n.y + (n.h - n.m.h) / 2, 230, XH, 'center', 3).ops);
+  for (const n of nodes) { const top = n.icon ? n.y + ICON + 14 : n.y; ops.push(...textOps(hand, n.label, n.x + n.w / 2, top + (n.y + n.h - top - n.m.h) / 2, 230, XH, 'center', 3).ops); }
   return ops;
 }
 
@@ -227,6 +245,7 @@ function mindmap(hand, d) {
     const [l0, l1] = align === 'left' ? [ax, ax + bm.w] : align === 'right' ? [ax - bm.w, ax] : [ax - bm.w / 2, ax + bm.w / 2];
     ops.push({ pts: roughLine(l0 - 4, ul, l1 + 6, ul, 0.5), phase: 2 });
     ops.push(...textOps(hand, b.label, ax, labelTop, 230, XH, align, 3).ops);
+    collecting?.push({ text: b.label, x: align === 'left' ? ax + bm.w / 2 : align === 'right' ? ax - bm.w / 2 : ax, y: labelTop + bm.h / 2 });
     for (const k of kids) { ops.push(...textOps(hand, k.t, ax, kTop, 230, kxh, align, 4).ops); kTop += k.m.h + 4; }
   });
   return ops;
@@ -243,6 +262,7 @@ function timeline(hand, d, availW) {
   ev.forEach((e, i) => {
     const x = step * (i + 0.5), above = i % 2 === 0;
     ops.push({ pts: roughEllipse(x, 0, 7, 7), phase: 2 });
+    collecting?.push({ text: e.label, x, y: 0 });
     const wm = measure(hand, e.when, colW, XH * 1.05), lm = measure(hand, e.label, colW, XH * 0.88);
     const wTop = above ? -26 - (wm.h + 4 + lm.h) : 26;
     ops.push({ pts: roughLine(x, above ? -10 : 10, x, above ? -22 : 22, 0.3), phase: 2 });
@@ -403,14 +423,18 @@ function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
     list.sort((a, b) => a.ay - b.ay);
     let prev = -Infinity;
     for (const l of list) {
-      const m = measure(hand, l.text, labelW - 10, xh);
+      // A word wider than the label column is written a little smaller rather than broken in two.
+      let lx = xh;
+      const longest = Math.max(...String(l.text).split(/\s+/).map(w => hand.measure(w, hand.scale(xh))));
+      if (longest > labelW - 12) lx = Math.max(12, Math.floor(xh * (labelW - 12) / longest));
+      const m = measure(hand, l.text, labelW - 10, lx);
       const ty = Math.max(l.ay - m.h / 2, prev + 8);
       prev = ty + Math.max(m.h, gapY - 8);
       bottom = Math.max(bottom, ty + m.h);
       const tx = side === 'left' ? ox - 22 : ox + drawW + 22;
       ops.push({ pts: roughEllipse(l.ax, l.ay, 3, 3), phase: phase - 1 });
       ops.push({ pts: roughLine(l.ax, l.ay, tx + (side === 'left' ? 4 : -4), ty + m.h / 2, 0.3), phase: phase - 1 });
-      ops.push(...textOps(hand, l.text, tx, ty, labelW - 10, xh, side === 'left' ? 'right' : 'left', phase).ops);
+      ops.push(...textOps(hand, l.text, tx, ty, labelW - 10, lx, side === 'left' ? 'right' : 'left', phase).ops);
     }
   }
   return bottom;
@@ -585,7 +609,11 @@ function bars(hand, d, availW) {
   return ops;
 }
 
+// A textbook scene (scenes.js): drawn by the app with exact part positions, then laid out like a sketch.
+function scene(hand, d, availW) { const sk = sceneSketch(d); return sk ? sketch(hand, sk, availW) : null; }
+
 const KINDS = {
+  scene, template: scene,
   flowchart, flow: flowchart, process: flowchart, cycle: flowchart, mindmap, mind_map: mindmap, timeline, table, comparison: table,
   sketch, drawing: sketch, picture: sketch, labelled: sketch, labeled: sketch, illustration: sketch,
   real, textbook: real, photo: real,
@@ -596,7 +624,7 @@ const KINDS = {
 // Returns { ops: [{ pts, phase, text }], w, h } with the top-left corner at (0, 0), scaled to fit availW.
 export function layoutDiagram(hand, part, availW) {
   let kind = String(part.kind || part.diagram || '').toLowerCase().replace(/[\s-]/g, '_');
-  if (!KINDS[kind]) kind = part.shapes ? 'sketch' : part.nodes ? 'flowchart' : part.branches ? 'mindmap' : part.events ? 'timeline' : part.jumps ? 'numberline' : part.values ? 'bars' : part.rows ? 'table' : '';
+  if (!KINDS[kind]) kind = part.scene ? 'scene' : part.shapes ? 'sketch' : part.nodes ? 'flowchart' : part.branches ? 'mindmap' : part.events ? 'timeline' : part.jumps ? 'numberline' : part.values ? 'bars' : part.rows ? 'table' : '';
   if (!KINDS[kind]) return null;
   collecting = [];
   let ops;

@@ -8,7 +8,8 @@ import { layoutDiagram, roughLine, roughPoly, roughRect, roughEllipse, roughStar
 import { settings, rand } from './util.js';
 import { learnlog } from './learnlog.js';
 import { streamText, PartParser, explainFetchError, SYSTEM_PROMPT } from './providers.js';
-import { checkDiagram } from './verify.js';
+import { checkDiagram, checkSketch, diagramImage } from './verify.js';
+import { sceneFor, scenePart, SCENES } from './scenes.js';
 
 const RIGHT = PAGE_W - 96;
 const BOTTOM = PAGE_H - 84;
@@ -38,15 +39,34 @@ const snap = (s, y) => s.g.top + Math.max(0, Math.ceil((y - s.g.top) / s.g.step)
 // A picture built on the device from the lesson's own points, when no textbook diagram was found and
 // the AI could not draw one in time: nested rings for layers, a top-to-bottom chain for steps, otherwise
 // a mind map. It never needs the network, so every lesson section always has a visual.
-export function localVisual(sec, topic) {
+// The named items a lesson section lists ("1. Crust - the thin rocky skin", "Topsoil: dark and rich").
+export function listItems(sec) {
   const textOf = p => String(p.text || p.title || '');
-  const words = sec.parts.filter(p => /heading|title|section|text|bullet|step/i.test(p.type || '')).map(textOf);
-  const all = words.join(' ');
   const items = [];
   for (const line of sec.parts.filter(p => /^(bullet|step|text|list)$/i.test(String(p.type || ''))).flatMap(p => Array.isArray(p.items) ? p.items.map(String) : [textOf(p)])) {
     const m = line.replace(/^\s*(?:[•*-]|\(?\d+[.)])\s*/, '').match(/^([^.:;,–—-]{2,32}?)\s*(?:\s[-–—]\s|:)\s*\S/);
     if (m && m[1].trim().split(/\s+/).length <= 4) items.push(m[1].trim().replace(/^the\s+/i, '').replace(/^./, c => c.toUpperCase()));
   }
+  return items;
+}
+
+// The options a scene needs that only the lesson can give (which layers, which living things), or null
+// when the lesson doesn't give them (then that scene is not used for this section).
+export function sceneOptions(name, sec, text) {
+  if (name === 'layers') { const items = listItems(sec); return items.length >= 2 ? { layers: items.slice(0, 7), title: sec.title } : null; }
+  if (name === 'food_chain') {
+    const chain = (text.match(/([A-Za-z][A-Za-z ]{1,20}?)(?:\s*(?:→|->|⟶)\s*[A-Za-z][A-Za-z ]{1,20}?)+/) || [''])[0];
+    const org = chain ? chain.split(/\s*(?:→|->|⟶)\s*/).map(w => w.trim()).filter(Boolean) : listItems(sec);
+    return org.length >= 2 ? { organisms: org.slice(0, 6), title: sec.title } : null;
+  }
+  return { title: sec.title, topic: text.slice(0, 300) };
+}
+
+export function localVisual(sec, topic) {
+  const textOf = p => String(p.text || p.title || '');
+  const words = sec.parts.filter(p => /heading|title|section|text|bullet|step/i.test(p.type || '')).map(textOf);
+  const all = words.join(' ');
+  const items = listItems(sec);
   const title = String(sec.title || topic || 'Topic').replace(/^(what|how|why) (are|is|do|does) (the )?/i, '').replace(/\?$/, '').slice(0, 40);
   // Layers of a round thing (Earth, Sun, atom, onion) are rings; other layers (skin, soil, leaf, sea,
   // forest, atmosphere, rock) are flat bands stacked from top to bottom.
@@ -172,7 +192,7 @@ export class MagicWriter {
         parts.push(part);
         const t = String(part.type || '').toLowerCase();
         if (!title && /^(heading|title|section)$/.test(t)) title = String(part.text || part.title || '').slice(0, 48);
-        if ((t === 'diagram' || (part.kind && !part.type)) && /^(real|textbook|photo)$/i.test(String(part.kind || '')))
+        if ((t === 'diagram' || (part.kind && !part.type)) && /^(real|textbook|photo)$/i.test(String(part.kind || '')) && !sceneFor(`${part.search || ''} ${part.topic || ''}`))
           part._find = this.app.realDiagram(String(part.search || part.topic || part.query || question || ''), (part.labels || []).map(String).slice(0, 8)).catch(() => null);
         if (!interrupt && !resume && this.session === s) this.app.aiStatus(title ? `Preparing: ${title}${parts.length > 2 ? ` · ${parts.length} parts` : ''}` : 'Thinking');
       });
@@ -203,6 +223,28 @@ export class MagicWriter {
       ? this.factCheck(provider, parts, s).catch(() => null) : null;
     // Real textbook diagrams are fetched (and converted) before the page is planned.
     const isDiagram = p => String(p.type || '').toLowerCase() === 'diagram' || (p.kind && !p.type);
+    // A textbook-picture request for a topic that has a scene uses the scene: instant, and every label
+    // points at the right part. Scenes the AI named that don't exist are mapped by topic too.
+    for (const p of parts.filter(isDiagram)) {
+      const kind = String(p.kind || '').toLowerCase();
+      if (kind === 'scene' && SCENES[p.scene]) continue;
+      if (!/^(real|textbook|photo|scene|template)$/i.test(kind)) continue;
+      const name = sceneFor(`${p.scene || ''} ${p.search || ''} ${p.topic || ''} ${p.query || ''}`) || (kind === 'scene' ? sceneFor(s.question) : null);
+      if (!name) continue;
+      // List scenes need the lesson's own items: the AI's labels (in order), else the lesson's list.
+      const labels = (p.labels || []).map(l => typeof l === 'string' ? l : l?.text).filter(Boolean);
+      const lesson = { title: '', parts };
+      let so = {};
+      if (name === 'layers') {
+        const layers = p.layers || (labels.length >= 2 ? labels : sceneOptions(name, lesson, '')?.layers);
+        so = layers ? { layers } : null;
+      } else if (name === 'food_chain') {
+        const organisms = p.organisms || (labels.length >= 2 ? labels : sceneOptions(name, lesson, parts.map(x => x.text || '').join(' '))?.organisms);
+        so = organisms ? { organisms } : null;
+      }
+      if (!so) continue;
+      const sp = scenePart(name, '', { ...p, ...so, labels: p.labels }); for (const k of Object.keys(p)) delete p[k]; Object.assign(p, sp);
+    }
     const reals = parts.filter(p => isDiagram(p) && /^(real|textbook|photo)$/i.test(String(p.kind || '')));
     if (reals.length) {
       this.app.aiStatus('Finding a diagram');
@@ -240,14 +282,55 @@ export class MagicWriter {
           const old = sec.parts.find(p => isDiagram(p));
           const text = sec.parts.filter(p => /heading|title|section|text|bullet|step/i.test(p.type || '')).map(p => p.text || p.title || '').join(' ').slice(0, 900);
           let d = null;
+          const sn = sceneFor(`${sec.title || ''} ${old?.search || old?.topic || ''}`) || sceneFor(text) || (sections(parts).length === 1 ? sceneFor(s.question) : null);
+          const so = sn && sceneOptions(sn, sec, text);
+          if (so) { const sp = scenePart(sn, text, { ...so, ...(old?.labels ? { labels: old.labels } : {}) }); if (renders(sp)) d = sp; }
           const fbSec = sec.parts.some(p => /^(feedback|verdict)$/i.test(String(p.type || '')));
-          try { d = await this.visualFor(provider, { topic: sec.title || (fbSec ? this.app.lesson()?.topic || this.app.lesson()?.check : '') || s.question, text, labels: old?.labels, real: old && old.search }, s, renders); } catch { /* the local picture follows */ }
+          if (!d) try { d = await this.visualFor(provider, { topic: sec.title || (fbSec ? this.app.lesson()?.topic || this.app.lesson()?.check : '') || s.question, text, labels: old?.labels, real: old && old.search }, s, renders); } catch { /* the local picture follows */ }
           if (!d) { const l = localVisual(sec, s.question); if (l && renders(l)) d = l; }
           if (!d) return;
           if (old) { for (const k of Object.keys(old)) delete old[k]; Object.assign(old, d); }
           else parts.splice(parts.indexOf(sec.parts.find(p => /heading|title|section/i.test(p.type || '')) || sec.parts[0]) + 1, 0, d);
         }));
         if (this.session !== s) return;
+      }
+    }
+    // The AI's own drawings are judged before a child sees them; an unclear or wrong one is replaced by a
+    // correct chart with pictured steps (or the lesson's own picture). Scenes and checked textbook
+    // pictures are already right, so they are not sent.
+    if (provider?.vision && !given && !['hint', 'review'].includes(s.request)) {
+      const renders = p => { try { return !!layoutDiagram(hand, p, 1400); } catch { return false; } };
+      const drawn = parts.filter(p => isDiagram(p) && /^(sketch|drawing|picture|illustration|labelled|labeled)$/i.test(String(p.kind || '')) && !p.local && !p.scene && renders(p));
+      if (drawn.length) {
+        this.app.aiStatus('Checking the diagram');
+        await Promise.all(drawn.map(async p => {
+          const sec = sections(parts).find(x => x.parts.includes(p));
+          const topic = sec?.title || this.app.lesson()?.topic || s.question;
+          const img = diagramImage(hand, p);
+          if (!img) return;
+          const ctrl = new AbortController(), stop = () => ctrl.abort(); s.ctrl.signal.addEventListener('abort', stop);
+          const res = await Promise.race([checkSketch(provider, img, topic, ctrl.signal).catch(() => null), new Promise(r => setTimeout(() => r(null), 12000))]);
+          setTimeout(stop, 0); s.ctrl.signal.removeEventListener('abort', stop);
+          p._check = res ? res.score : 'unchecked';
+          if (!res || res.score >= 5) return;
+          const text = (sec?.parts || parts).filter(x => /heading|title|section|text|bullet|step/i.test(x.type || '')).map(x => x.text || x.title || '').join(' ').slice(0, 900);
+          let d = null;
+          try { d = await this.visualFor(provider, { topic, text, labels: p.labels, chartOnly: true }, s, renders); } catch { /* the lesson's own picture follows */ }
+          if (!d && sec) { const l = localVisual(sec, s.question); if (l && renders(l)) d = l; }
+          if (d) { for (const k of Object.keys(p)) delete p[k]; Object.assign(p, d, { _check: `replaced (${res.score}/10: ${res.why})` }); }
+        }));
+        if (this.session !== s) return;
+      }
+    }
+    // Where each lesson section's picture came from: weaker sources are counted per topic, so the admin
+    // can see which topics most need a textbook scene.
+    if (!given && !s.interrupt && !['hint', 'review', 'drawing'].includes(s.request)) {
+      for (const sec of sections(parts).filter(x => x.lesson)) {
+        const p = sec.parts.find(isDiagram);
+        const kind = String(p?.kind || '').toLowerCase();
+        const source = !p ? 'no picture' : p.local ? 'lesson points' : /^replaced/.test(String(p._check || '')) ? 'replaced by chart'
+          : /^(sketch|drawing|picture|illustration|labelled|labeled)$/.test(kind) && !p.scene ? (p._check === 'unchecked' || p._check == null ? 'ai drawing (not checked)' : 'ai drawing') : null;
+        if (source) this.app.reportGap?.(sec.title || this.app.lesson()?.topic || s.question, source, /^replaced/.test(String(p?._check || '')) ? p._check : '');
       }
     }
     if (s.interrupt) {
@@ -335,11 +418,11 @@ Do not rewrite style or wording that is correct.`;
   }
 
   // One diagram part for a lesson section that has no working visual. Tries twice.
-  async visualFor(provider, { topic, text, labels, real }, s, renders) {
+  async visualFor(provider, { topic, text, labels, real, chartOnly }, s, renders) {
     const names = (labels || []).map(l => typeof l === 'string' ? l : l?.text).filter(Boolean).slice(0, 8);
     const ask = `Lesson topic: ${String(topic || '').slice(0, 160)}\nWhat the lesson explains: ${text || '(see topic)'}\n\n` +
       `Give the ONE diagram that best explains this visually, as a teacher would draw it on the board. ` +
-      (real ? `No textbook picture was available, so draw it yourself as a labelled "sketch" (true shape, side or cross-section view, textbook style).` : `Choose the most fitting kind from the instructions (sketch, flowchart, mindmap, timeline, table, fraction, numberline, groups, grid or bars); do not use "real".`) +
+      (chartOnly ? `A drawn picture did not work well here, so do NOT draw a "sketch": use a flowchart or cycle with a picture ("icon") in each step, a mindmap, a timeline or a table, whichever explains it best.` : real ? `No textbook picture was available, so draw it yourself as a labelled "sketch" (true shape, side or cross-section view, textbook style).` : `Choose the most fitting kind from the instructions (sketch, flowchart, mindmap, timeline, table, fraction, numberline, groups, grid or bars); do not use "real".`) +
       (names.length ? ` Label: ${names.join(', ')}.` : '') + ` Reply with exactly one JSON line, the diagram part, and nothing else.`;
     const ctrl = new AbortController();
     const stop = () => ctrl.abort();
@@ -351,7 +434,8 @@ Do not rewrite style or wording that is correct.`;
       const parser = new PartParser(part => found.push(part));
       for await (const d of streamText(provider, { question: ask, history: [], system: SYSTEM_PROMPT + learnerContext(), kind: 'helper' }, ctrl.signal)) parser.push(d);
       parser.end();
-      const d = found.find(x => (String(x.type || '').toLowerCase() === 'diagram' || x.kind) && !/^(real|textbook|photo)$/i.test(String(x.kind || '')));
+      const d = found.find(x => (String(x.type || '').toLowerCase() === 'diagram' || x.kind) && !/^(real|textbook|photo)$/i.test(String(x.kind || ''))
+        && !(chartOnly && /sketch|drawing|picture|illustration|label/i.test(String(x.kind || ''))));
       if (d && renders({ ...d, type: 'diagram' })) return { ...d, type: 'diagram' };
     }
     } finally { clearTimeout(timer); s.ctrl.signal.removeEventListener('abort', stop); }
@@ -625,7 +709,7 @@ Read their writing in that context and decide:
       const pts = op.pts;
       for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * s.k + MARGIN_X; pts[i + 1] = pts[i + 1] * s.k + top; }
       // Lines and boxes are drawn a bit faster than lettering, like a teacher sketching.
-      const inkBlack = /sketch|drawing|picture|illustration|label|real|textbook|photo/i.test(String(part.kind || '')) && !op.text;
+      const inkBlack = /sketch|drawing|picture|illustration|label|real|textbook|photo|scene|template/i.test(String(part.kind || '')) && !op.text;
       const color = op.grey ? this.ink(s, 'grey') : inkBlack ? (s.board ? '#f4f1e6' : '#24221e') : undefined;
       // Real diagrams have many strokes, so they are drawn faster than handwriting.
       const mul = op.text ? 1 : op.fast ? (op.thin ? 6 : 3.5) : op.thin ? 2.6 : 1.6;

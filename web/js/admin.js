@@ -443,7 +443,7 @@ async function reports() {
 
 const kb = b => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 async function diagrams() {
-  const { rows, totalBytes } = await api('diagrams');
+  const [{ rows, totalBytes }, gaps] = await Promise.all([api('diagrams'), api('gaps').catch(() => [])]);
   const found = rows.filter(r => r.status === 'auto' || r.status === 'pinned');
   const topic = h('input', { class: 'a-search', style: { maxWidth: '220px', backgroundImage: 'none', paddingLeft: '12px' }, placeholder: 'Topic, e.g. human heart' });
   const file = h('input', { class: 'a-search', style: { maxWidth: '360px', backgroundImage: 'none', paddingLeft: '12px' }, placeholder: 'Commons file, e.g. Heart diagram-en.svg' });
@@ -459,6 +459,17 @@ async function diagrams() {
   startBtn.onclick = () => { prep.running = !prep.running; startBtn.textContent = prep.running ? 'Pause' : 'Prepare library'; if (prep.running) prepareLoop(keyOf, log, status, bar).catch(e => toast(e.message)); };
   $('#a-body').replaceChildren(
     h('h2', {}, 'Diagrams'),
+    h('div', { class: 'card' }, h('h3', {}, 'Topics that need a better picture'),
+      h('p', { class: 'card-sub' }, 'Lessons where the picture came from the AI\'s own drawing, a replacement chart, or the lesson\'s own points, because no textbook scene or checked textbook picture fitted. The most-asked are at the top: these are the next textbook scenes to add. Mark one done once it has a scene.'),
+      gaps.length ? h('div', { class: 'a-table-wrap flat' }, h('table', { class: 'a-table' },
+        h('tr', {}, ...['Topic', 'Times', 'How it was shown', 'Last', ''].map(t => h('th', {}, t))),
+        ...gaps.map(g => h('tr', {},
+          h('td', {}, h('b', {}, g.topic), g.last_note ? h('div', { class: 'hint' }, g.last_note) : null),
+          h('td', { class: 'num' }, String(g.count)),
+          h('td', {}, h('div', { class: 'm-meta' }, ...Object.entries(g.sources || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => h('span', { class: 'chip-soft' }, `${k} · ${v}`)))),
+          h('td', {}, fmtDate(new Date(g.last_at).getTime())),
+          h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => { await api('gap_done', { key: g.key }); render(); }) }, 'Done'))))))
+        : h('p', { class: 'hint' }, 'Nothing yet. Topics appear here as learners ask about things that have no textbook scene.')),
     h('div', { class: 'card' }, h('h3', {}, 'Prepare the library'),
       h('p', { class: 'card-sub' }, `Finds, converts and AI-checks diagrams for ${CURRICULUM.length} common school topics ahead of time, slowly and politely, so learners get a ready, checked diagram instantly. Keep this tab open while it runs; it pauses by itself when Wikimedia asks it to.`),
       h('div', { class: 'home-meter prep-meter' }, bar), h('div', { class: 'a-row', style: { alignItems: 'center', marginBottom: 0 } }, status, h('div', { class: 'spacer' }), startBtn), log),

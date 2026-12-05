@@ -74,6 +74,7 @@ export const GET = handle(async request => {
     const { state, log } = await loadLearner(id, { logLimit: 3000 });
     return json({ state, log });
   }
+  if (action === 'gaps') return json(await db('visual_gaps?status=eq.open&select=*&order=count.desc,last_at.desc&limit=60').catch(() => []));
   if (action === 'reports') return json(await db('reports?select=*,profiles(email)&order=status.asc,created_at.desc&limit=300'));
   if (action === 'invites') return json(await db('invites?select=*&order=created_at.desc'));
   if (action === 'diagrams') {
@@ -168,6 +169,7 @@ export const POST = handle(async request => {
     await saveDiagram(key, search, d, 'auto', row?.excluded);
     return json({ status: 'found', title: d.source.title, labels: d.parts.length });
   }
+  if (action === 'gap_done') { await db(`visual_gaps?key=eq.${q(b.key)}`, { method: 'PATCH', body: { status: 'done' } }); return json({ ok: true }); }
   if (action === 'report_resolve') { await db(`reports?id=eq.${q(b.id)}`, { method: 'PATCH', body: { status: b.open ? 'open' : 'resolved' } }); return json({ ok: true }); }
   if (action === 'invite_delete') { await db(`invites?code=eq.${q(b.code)}`, { method: 'DELETE' }); return json({ ok: true }); }
 
