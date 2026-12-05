@@ -8,6 +8,16 @@ import {
 import { clamp } from './util.js';
 
 const MAX_CACHE_SCALE = 2;
+// Whether a canvas really got its memory: phones (iPhone Safari especially) silently give a blank canvas
+// when a page has used up its picture memory. Draw one pixel and read it back.
+function canvasWorks(ctx) {
+  try {
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 1, 1);
+    const ok = ctx.getImageData(0, 0, 1, 1).data[0] > 200;
+    ctx.clearRect(0, 0, 1, 1); ctx.restore();
+    return ok;
+  } catch { return false; }
+}
 
 export class Editor {
   constructor(stage, hooks = {}) {
@@ -130,7 +140,7 @@ export class Editor {
     if (!this.page) return;
     const cs = Math.min(this.view.z * this.dpr, MAX_CACHE_SCALE);
     const w = Math.round(PAGE_W * cs), h = Math.round(PAGE_H * cs);
-    if (this.cache.width !== w || this.cache.height !== h) { this.cache.width = w; this.cache.height = h; }
+    if (this.cache.width !== w || this.cache.height !== h) { this.cache.width = w; this.cache.height = h; this.cacheBroken = !canvasWorks(this.cctx); }
     this.cacheScale = cs;
     const c = this.cctx;
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h);
@@ -140,6 +150,7 @@ export class Editor {
     this.markDirty('paper', 'overlay');
   }
   addToCache(s) {
+    if (this.cacheBroken) { this.markDirty('paper'); return; }
     const c = this.cctx;
     if (TOOLS[s.tool]?.under) c.globalCompositeOperation = 'destination-over';
     drawStroke(c, s, s.pts, this.minW());
@@ -156,7 +167,8 @@ export class Editor {
     c.fillStyle = PAPER; c.fillRect(0, 0, PAGE_W, PAGE_H);
     c.restore();
     drawTemplate(c, this.page.template, -v.ty / v.z, (this.H - v.ty) / v.z);
-    c.drawImage(this.cache, 0, 0, PAGE_W, PAGE_H);
+    if (this.cacheBroken) drawStrokes(c, this.page.strokes, [-v.tx / v.z, -v.ty / v.z, (this.W - v.tx) / v.z, (this.H - v.ty) / v.z], this.minW());   // no page image: draw directly
+    else c.drawImage(this.cache, 0, 0, PAGE_W, PAGE_H);
   }
   renderLive() {
     const c = this.ctx.live;
@@ -247,8 +259,10 @@ export class Editor {
     if (touch && (fingersScroll || this.pointers.size)) return this.gestureDown(e);
     if (touch && this.action) {
       if (this.action.pointerType === 'touch') {
-        // A second finger while finger-drawing means pan/zoom: drop the stroke.
-        const a = this.action; this.cancelAction();
+        // A second finger while finger-drawing means pan/zoom. A line already being written is kept (a hand
+        // holding the phone often touches the screen edge); only a just-started touch is dropped.
+        const a = this.action;
+        if (a.kind === 'ink' && a.stroke.pts.length >= 3 * 6) this.onUp({ pointerId: a.pointerId }); else this.cancelAction();
         this.gestureDown({ pointerId: a.pointerId, clientX: a.client[0], clientY: a.client[1] });
         return this.gestureDown(e);
       }

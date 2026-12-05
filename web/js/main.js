@@ -121,7 +121,7 @@ const dirty = new Set();
 const saveNow = async () => {
   const pages = [...dirty]; dirty.clear();
   for (const p of pages) {
-    p.thumb = renderPage(p, 240).toDataURL('image/jpeg', 0.8);
+    p.thumb = imageOnce(renderPage(p, 240), 'image/jpeg', 0.8);
     await store.putPage(p);
     if (app.nb && p.notebookId === app.nb.id && app.nb.pageIds[0] === p.id) app.nb.cover = p.thumb;
   }
@@ -447,11 +447,14 @@ function answerContinues(i) { toast(`The answer continues on page ${i + 1} →`,
 // ---------------------------------------------------------------- diagram highlights, "Show me again", "Go deeper"
 
 const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || settings.get('animations') === false;
+// A canvas turned into an image and then freed at once (phones allow only a little picture memory).
+function imageOnce(cv, type, q) { const url = cv.toDataURL(type, q); cv.width = cv.height = 0; return url; }
+
 // Phones: a picture with parts is pinned under the toolbar while the explanation below it is written, so
 // the part that lights up and the sentence naming it are seen together. It shows only while the real
 // picture is scrolled out of view.
 let pin = null;
-function unpin() { if (pin) { pin.wrap.remove(); pin = null; } }
+function unpin() { if (pin) { pin.cv.width = pin.cv.height = 0; pin.wrap.remove(); pin = null; } }
 app.pinPicture = (page, rect) => {
   unpin();
   const cv = h('canvas');
@@ -539,7 +542,7 @@ function renderPagesPanel() {
   const nb = app.nb;
   list.replaceChildren(...nb.pageIds.map((id, i) => {
     const p = app.pages.get(id);
-    const thumbSrc = p ? (p === editor.page ? renderPage(p, 240).toDataURL('image/jpeg', 0.8) : p.thumb) : null;
+    const thumbSrc = p ? (p === editor.page ? imageOnce(renderPage(p, 240), 'image/jpeg', 0.8) : p.thumb) : null;
     const img = h('img', { alt: `Page ${i + 1}` });
     if (thumbSrc) img.src = thumbSrc;
     else store.getPage(id).then(pg => { if (pg?.thumb) img.src = pg.thumb; });
@@ -826,7 +829,7 @@ async function exportPDF() {
   toast('Preparing pages…');
   for (const id of app.nb.pageIds) {
     const p = await getPage(id);
-    root.append(h('img', { src: renderPage(p, 1200).toDataURL('image/jpeg', 0.92) }));
+    root.append(h('img', { src: imageOnce(renderPage(p, 1200), 'image/jpeg', 0.92) }));
   }
   await Promise.all([...root.images || root.querySelectorAll('img')].map(i => i.decode?.().catch(() => {})));
   toast('In the print screen, choose “Save to Files” (or pinch out on the preview) to get a PDF.', 6000);

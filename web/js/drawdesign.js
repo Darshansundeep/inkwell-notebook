@@ -28,7 +28,7 @@ export function drawingImage(subject, size = 600) {
   const g = c.getContext('2d'), k = size / 200;
   g.fillStyle = '#fff'; g.fillRect(0, 0, size, size); g.strokeStyle = '#111'; g.lineWidth = 4; g.lineCap = g.lineJoin = 'round';
   for (const st of subject.steps) for (const pl of st.shape) { g.beginPath(); for (let i = 0; i < pl.length; i += 2) (i ? g.lineTo(pl[i] * k, pl[i + 1] * k) : g.moveTo(pl[i] * k, pl[i + 1] * k)); g.stroke(); }
-  return c.toDataURL('image/png');
+  { const url = c.toDataURL('image/png'); c.width = c.height = 0; return url; }   // free the memory now (phones have a small limit)
 }
 
 // Returns { subject, steps, score } or { error }.

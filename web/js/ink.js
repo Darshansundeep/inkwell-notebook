@@ -239,5 +239,5 @@ export function strokesImage(strokes, template, maxSide = 1100, lines = []) {
     ctx.fillStyle = '#c0392b'; ctx.font = 'bold 26px sans-serif'; ctx.textBaseline = 'middle';
     lines.forEach((l, i) => ctx.fillText(String(i + 1), x0 - left + 14, (l[1] + l[3]) / 2));
   }
-  return c.toDataURL('image/png');
+  { const url = c.toDataURL('image/png'); c.width = c.height = 0; return url; }   // free the memory now (phones have a small limit)
 }

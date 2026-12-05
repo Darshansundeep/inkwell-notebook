@@ -17,7 +17,7 @@ export function diagramImage(hand, part, width = 900) {
     g.strokeStyle = o.text ? '#1f3f9f' : '#222'; g.lineWidth = o.thin ? 0.8 : o.text ? 1.8 : 1.6;
     g.beginPath(); for (let i = 0; i < o.pts.length; i += 2) (i ? g.lineTo(o.pts[i] + pad, o.pts[i + 1] + pad) : g.moveTo(o.pts[i] + pad, o.pts[i + 1] + pad)); g.stroke();
   }
-  return c.toDataURL('image/jpeg', 0.85);
+  { const url = c.toDataURL('image/jpeg', 0.85); c.width = c.height = 0; return url; }   // free the memory now (phones have a small limit)
 }
 
 // The AI's own drawing, judged before a child sees it: does it clearly and correctly show the topic?
@@ -47,7 +47,7 @@ export function checkImage(r, labels, size = 1000) {
     const tx = Math.min(W - 24, x + 9), ty = Math.max(20, y - 9);
     g.strokeText(String(i + 1), tx, ty); g.fillText(String(i + 1), tx, ty);
   });
-  return c.toDataURL('image/png');
+  { const url = c.toDataURL('image/png'); c.width = c.height = 0; return url; }   // free the memory now (phones have a small limit)
 }
 
 const SYSTEM = `You check labelled textbook diagrams before they are shown to school children. Accuracy matters more than anything: when in doubt, say so.

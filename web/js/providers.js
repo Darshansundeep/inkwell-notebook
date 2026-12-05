@@ -363,7 +363,7 @@ function digitImage(d) {
   x.fillStyle = '#fff'; x.fillRect(0, 0, 160, 120);
   x.fillStyle = '#111'; x.font = 'bold 90px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
   x.fillText(String(d), 80, 64);
-  return c.toDataURL('image/png');
+  { const url = c.toDataURL('image/png'); c.width = c.height = 0; return url; }   // free the memory now (phones have a small limit)
 }
 
 // Runs the checks one by one and reports each through onStep({ key, state: 'run'|'ok'|'warn'|'fail', text, models }).
