@@ -809,3 +809,7 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
   .hint-card { right: 16px; left: 16px; width: auto; bottom: calc(140px + var(--safe-bottom)); }
 }
 #editor.drawing ~ .deeper-btn, #editor.drawing ~ .replay-btn { display: none; }
+
+.draw-any { display: flex; gap: 8px; margin: -4px 0 14px; }
+.draw-any input { flex: 1; font: inherit; font-size: 16px; padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(28, 24, 16, .14); background: #fffdf9; }
+.draw-tile.shared small { color: var(--accent, #2b55c9); }

@@ -21,7 +21,8 @@ export class DrawLesson {
   // ---------------------------------------------------------------- start / stop
 
   async start(subjectId, level = 'trace') {
-    const subject = SUBJECTS.find(s => s.id === subjectId);
+    const subject = typeof subjectId === 'object' ? subjectId : SUBJECTS.find(s => s.id === subjectId) || this.extra?.[subjectId];
+    if (subject?.ai) (this.extra ||= {})[subject.id] = subject;
     if (!subject) return;
     this.stop();
     const page = await this.app.newPlainPage();
@@ -258,7 +259,7 @@ export class DrawLesson {
     this.bar({ step: `${LEVELS[L.level]} · ${avg}%`, say: done, stars,
       actions: [
         ['Ask for feedback', () => this.feedback(), 'primary'],
-        ...(up !== L.level ? [[`Next: ${LEVELS[up]}`, () => this.start(L.subject.id, up), 'ghost']] : [['Draw again', () => this.start(L.subject.id, L.level), 'ghost']]),
+        ...(up !== L.level ? [[`Next: ${LEVELS[up]}`, () => this.start(L.subject.ai ? L.subject : L.subject.id, up), 'ghost']] : [['Draw again', () => this.start(L.subject.ai ? L.subject : L.subject.id, L.level), 'ghost']]),
         ['Something else', () => { this.stop(); this.app.openDrawPicker(); }, 'ghost'],
         ['Close', () => this.stop(), 'ghost'],
       ] });

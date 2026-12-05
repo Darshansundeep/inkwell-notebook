@@ -11,7 +11,8 @@ import { loadHand } from './handwriting.js';
 import { learnlog, summary, fmtDuration, dayKey, learnerDigest } from './learnlog.js';
 import { findDiagram } from './realdiagram.js';
 import { DrawLesson } from './drawlesson.js';
-import { SUBJECTS, thumbSVG, findSubject } from './drawlib.js';
+import { SUBJECTS, thumbSVG, findSubject, subjectFromSpec } from './drawlib.js';
+import { makeDrawing } from './drawdesign.js';
 import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds, inkLines, isDark } from './ink.js';
 
 const TEMPLATES = [
@@ -1593,6 +1594,7 @@ const TOUR = [
 let tourStep = -1;
 function startTour() {
   if (localStorage.getItem('inkwell.tour') || $('#editor').classList.contains('hidden')) return;
+  if (draw.active || writer.busy || $$('dialog[open]').length) return setTimeout(startTour, 3000); // not over a lesson or a dialog
   tourStep = 0; showTourStep();
 }
 function showTourStep() {
@@ -1657,6 +1659,7 @@ app.newPlainPage = async () => {
   return editor.page;
 };
 app.drawMode = on => {
+  if (on && tourStep >= 0) { $('#tour').classList.add('hidden'); $$('.tour-target').forEach(e => e.classList.remove('tour-target')); tourStep = -1; } // the tour waits for later
   $('#editor').classList.toggle('drawing', on);
   $('#draw-bar').classList.toggle('hidden', !on);
   updateHintBtn(); updatePageHint();
@@ -1677,6 +1680,20 @@ function openDrawPicker(message) {
   } }, h('span', { class: 'draw-thumb', html: thumbSVG(sj) }), h('b', {}, sj.name), h('small', {}, `${sj.steps.length} steps`))));
   $$('#draw-level button').forEach(b => { b.classList.toggle('active', b.dataset.level === level); b.onclick = () => { level = b.dataset.level; $$('#draw-level button').forEach(x => x.classList.toggle('active', x === b)); }; });
   $('#draw-go').disabled = true;
+  $('#draw-any').value = '';
+  $('#draw-any-go').onclick = () => { const v = $('#draw-any').value.trim(); if (!v) return $('#draw-any').focus(); dlg.close(); drawAnything(v, level); };
+  $('#draw-any').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#draw-any-go').click(); } };
+  // Drawings other learners asked for (shared, already checked).
+  if (account.hosted) (async () => {
+    const r = await fetch('/api/drawing?popular=1', { headers: { authorization: `Bearer ${await account.token()}` }, cache: 'no-store' }).catch(() => null);
+    const list = r?.ok ? (await r.json()).drawings || [] : [];
+    for (const d of list) {
+      const sj = subjectFromSpec(d.name, d.steps).subject;
+      if (!sj || SUBJECTS.some(x => x.name.toLowerCase() === sj.name.toLowerCase())) continue;
+      $('#draw-grid').append(h('button', { type: 'button', class: 'draw-tile shared', onclick: () => { dlg.close(); ensureNotebook().then(() => draw.start(sj, level)); } },
+        h('span', { class: 'draw-thumb', html: thumbSVG(sj) }), h('b', {}, sj.name), h('small', {}, 'Popular')));
+    }
+  })();
   $('#draw-cancel').onclick = () => dlg.close();
   $('#draw-form').onsubmit = async e => { e.preventDefault(); if (!pick) return; dlg.close(); await ensureNotebook(); draw.start(pick, level); };
   dlg.showModal();
@@ -1687,8 +1704,40 @@ $('#draw-btn').onclick = () => openDrawPicker();
 app.startDrawing = async subject => {
   const sj = findSubject(subject);
   if (sj) { await ensureNotebook(); draw.start(sj.id, 'trace'); }
-  else openDrawPicker(subject ? `I can't teach "${subject}" step by step yet. Pick one of these to start:` : undefined);
+  else if (subject) drawAnything(subject);
+  else openDrawPicker();
 };
+
+// "Draw anything": a shared drawing if someone asked for it before, otherwise the AI designs and checks one.
+const localDrawings = () => { try { return JSON.parse(localStorage.getItem('inkwell.drawings') || '{}'); } catch { return {}; } };
+const drawKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/^(a|an|the) /, '').replace(/s$/, '').replace(/ /g, '-').slice(0, 60);
+let designing = false;
+async function drawAnything(name, level = 'trace') {
+  name = String(name || '').trim().slice(0, 40);
+  if (!name || designing) return;
+  const p = currentProvider();
+  if (!p) return toast('First connect an AI model.');
+  designing = true;
+  try {
+    let steps = null;
+    if (account.hosted) {
+      const r = await fetch(`/api/drawing?q=${encodeURIComponent(name)}`, { headers: { authorization: `Bearer ${await account.token()}` }, cache: 'no-store' }).catch(() => null);
+      steps = r?.ok ? (await r.json()).drawing?.steps : null;
+    } else steps = localDrawings()[drawKey(name)] || null;
+    let subject = steps && subjectFromSpec(name, steps).subject;
+    if (!subject) {
+      const made = await makeDrawing(p, name, { onStatus: t => app.aiStatus(t) });
+      app.aiStatus(null);
+      if (made.error) { openDrawPicker(`I couldn't design a good "${name}" drawing this time. Try another, or pick one of these:`); return; }
+      subject = made.subject;
+      if (account.hosted) fetch('/api/drawing', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' }, body: JSON.stringify({ name, steps: made.steps, score: made.score }) }).catch(() => {});
+      else { const all = localDrawings(); all[drawKey(name)] = made.steps; localStorage.setItem('inkwell.drawings', JSON.stringify(all)); }
+    }
+    await ensureNotebook();
+    draw.start(subject, level);
+  } catch (e) { app.aiStatus(null); toast(`Couldn't make that drawing: ${e.message}`); }
+  finally { designing = false; app.aiStatus(null); }
+}
 // The learner asked for feedback on a finished drawing: the AI looks at it and writes on the page.
 app.askDrawingFeedback = (strokes, info) => {
   if (!strokes.length) return toast('Draw something first.');

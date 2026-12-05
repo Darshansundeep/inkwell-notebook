@@ -25,8 +25,8 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 - [x] B5 Hindi, Chinese, Arabic and emoji written in clear print instead of disappearing
 
 ## C. Learn to draw
-- [ ] C1 "Draw anything": the AI designs step-by-step drawings for any subject and checks its own result
-- [ ] C2 Shared drawing library that grows, with "Popular to draw"
+- [x] C1 "Draw anything": the AI designs step-by-step drawings for any subject and checks its own result
+- [x] C2 Shared drawing library that grows, with "Popular to draw"
 
 ## D. Models and reliability
 - [ ] D1 Several models with smart routing: limits, weights, roles, rest after rate limits, switch if slow to start

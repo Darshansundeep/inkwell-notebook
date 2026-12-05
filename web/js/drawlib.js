@@ -179,3 +179,36 @@ export function sample(pl, step = 6) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- AI-designed drawings ("Draw anything")
+
+// Shapes the AI may use, in the same 200 x 200 box: {"c":[x,y,r]} circle, {"e":[x,y,rx,ry,rot]} oval,
+// {"a":[x,y,r,from,to]} arc, {"l":[x1,y1,x2,y2]} line, {"p":[x,y,x,y,...],"close":true} polyline,
+// {"q":[x0,y0,cx,cy,x1,y1]} curve.
+export function shapeFromSpec(sh) {
+  const n = v => (Array.isArray(v) ? v.map(Number) : []).map(x => (Number.isFinite(x) ? x : 0));
+  if (sh.c) { const [x, y, r] = n(sh.c); return C(x, y, r); }
+  if (sh.e) { const [x, y, rx, ry, rot = 0] = n(sh.e); return E(x, y, rx, ry, rot); }
+  if (sh.a) { const [x, y, r, a0, a1] = n(sh.a); return A(x, y, r, a0, a1); }
+  if (sh.l) { const [x1, y1, x2, y2] = n(sh.l); return L(x1, y1, x2, y2); }
+  if (sh.q) { const [x0, y0, cx, cy, x1, y1] = n(sh.q); return Q(x0, y0, cx, cy, x1, y1); }
+  if (sh.p) { const v = n(sh.p); if (v.length < 4) return null; return sh.close ? P(...v, true) : P(...v); }
+  return null;
+}
+// Turns AI steps into a lesson subject, or explains why it is not usable.
+export function subjectFromSpec(name, steps) {
+  if (!Array.isArray(steps) || steps.length < 3 || steps.length > 8) return { error: 'needs 3 to 8 steps' };
+  const out = [];
+  for (const st of steps) {
+    const shapes = (st.shapes || []).slice(0, 8).map(shapeFromSpec).filter(Boolean);
+    if (!shapes.length || !String(st.say || '').trim()) return { error: 'a step has no shapes or no instruction' };
+    const flat = shapes.flat(2);
+    if (flat.some(v => v < -5 || v > 205)) return { error: 'shapes go outside the 200 x 200 box' };
+    out.push({ say: String(st.say).slice(0, 90), shape: shapes.flat(1) });
+  }
+  const all = out.flatMap(s => s.shape).flat();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < all.length; i += 2) { x0 = Math.min(x0, all[i]); x1 = Math.max(x1, all[i]); y0 = Math.min(y0, all[i + 1]); y1 = Math.max(y1, all[i + 1]); }
+  if (x1 - x0 < 60 || y1 - y0 < 50) return { error: 'the drawing is too small' };
+  return { subject: { id: 'ai-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 30), name: String(name).replace(/^./, c => c.toUpperCase()).slice(0, 30), steps: out, ai: true } };
+}
