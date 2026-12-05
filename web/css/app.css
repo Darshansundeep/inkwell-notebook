@@ -876,3 +876,7 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
 .rate-btn.on { background: var(--accent, #2b55c9); color: #fff; border-color: transparent; }
 .rate-btn.hidden, .rate-why.hidden { display: none; }
 .rate-why { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* A notebook page is paper: phones in dark mode (Android "dark theme for sites", Samsung Internet) must not
+   turn it black, or dark ink disappears into it. */
+:root { color-scheme: only light; }
