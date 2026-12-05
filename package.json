@@ -2,8 +2,12 @@
   "name": "inkwell-notebook",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "dev": "node dev/dev-server.mjs"
+    "dev": "node dev/dev-server.mjs",
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs"
   }
 }

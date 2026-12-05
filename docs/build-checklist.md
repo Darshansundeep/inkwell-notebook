@@ -37,7 +37,7 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 ## E. Quality and trust
 - [x] E1 "Something's wrong" button with an automatic re-check, and an admin Reports list
 - [x] E2 Fact-check of explanations by a second AI before writing
-- [ ] E3 Permanent test suite run before every release
+- [x] E3 Permanent test suite run before every release
 
 ## Notes
 - A1/A6 verified on the heart against live Wikimedia; the other topics wait for Wikimedia's block on this Mac to lift (A9 back-off confirmed working).
