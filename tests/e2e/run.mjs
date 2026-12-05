@@ -56,7 +56,7 @@ const browser = await chromium.launch();
 async function signedIn(viewport = { width: 1180, height: 900 }) {
   const ctx = await browser.newContext({ viewport, isMobile: viewport.width < 500, hasTouch: viewport.width < 500 });
   const p = await ctx.newPage(); p.setDefaultTimeout(15000); p.errors = []; p.on('pageerror', e => p.errors.push(e.message)); p.on('dialog', d => d.accept());
-  await p.route('**/js/main.js', async route => { const r = await route.fetch(); route.fulfill({ response: r, body: (await r.text()).replace('const draw = new DrawLesson(editor, app);', 'const draw = new DrawLesson(editor, app); window.__t = { editor, writer, draw, app };') }); });
+  await p.route('**/js/main.js', async route => { const r = await route.fetch(); route.fulfill({ response: r, body: (await r.text()).replace('const draw = new DrawLesson(editor, app);', 'const draw = new DrawLesson(editor, app); window.__t = { editor, writer, draw, app, store };') }); });
   await p.goto(BASE + '/'); await p.waitForTimeout(800);
   await p.click('.ld-nav [data-auth=login]'); await p.fill('#au-email', USER); await p.fill('#au-pass', PASS); await p.click('#au-go'); await p.waitForTimeout(2500);
   if (await p.isVisible('#profile-dlg')) { await p.fill('#pf-name', 'Tester'); await p.fill('#pf-age', '12'); await p.click('#pf-go'); await p.waitForTimeout(300); if (await p.isVisible('#profile-dlg')) await p.click('#pf-go'); await p.waitForTimeout(500); }
@@ -138,6 +138,15 @@ try {
   if (process.env.E2E_DEBUG) console.log('  debug earth:', calls.join(' | '), await ea.p.evaluate(() => JSON.stringify([...new Set(window.__t.editor.page.strokes.filter(s => s.ai).map(s => s.color))])));
   const drew = await ea.p.evaluate(() => window.__t.editor.page.strokes.filter(s => s.ai && s.color === '#24221e').length);
   check('no textbook picture: a diagram is still drawn', drew > 3, `${drew} drawing strokes`);
+  // ---- the notebook follows the learner to another device
+  const pageInk = p => p.evaluate(async id => (await window.__t.store.getPage(id))?.strokes?.length || 0, ea.pageId);
+  ea.pageId = await ea.p.evaluate(() => window.__t.editor.page.id);
+  const here = await pageInk(ea.p);
+  await ea.p.waitForTimeout(6500);   // changes are sent a few seconds after writing
+  const other = await signedIn();
+  const there = await pageInk(other.p);
+  check('a lesson written on one device appears on another', here > 0 && there === here, `${here} strokes here, ${there} on the other device`);
+  await other.ctx.close();
   // ---- a refresh starts on the home page, and Continue goes back
   await ea.p.reload(); await ea.p.waitForTimeout(2500);
   const home = await ea.p.isVisible('#library');

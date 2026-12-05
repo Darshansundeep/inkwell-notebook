@@ -39,6 +39,18 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 - [x] E2 Fact-check of explanations by a second AI before writing
 - [x] E3 Permanent test suite run before every release
 
+## F. After the first live test (Dec 2026)
+- [x] F1 Root cause of missing pictures: AI drawings sent over several lines (or in a code block) are now read
+- [x] F2 A picture is always shown: one built from the lesson itself when none can be found or drawn (rings, stacked bands, steps, mind map)
+- [x] F3 Time limits on everything before writing; picture search starts while the answer is still arriving; live "Preparing" status
+- [x] F4 Glows follow the page as it scrolls; no doubled "Your turn"
+- [x] F5 Fact check by a different model when there is one; a late correction is shown in a card
+- [x] F6 Admin redesign: nothing scrolls sideways on iPad or phone; pop-ups fit; Models show tokens per model
+- [x] F7 Refresh opens the home page
+- [x] F8 Notebooks and pages follow the learner to every device (new migration: notebook sync)
+- [x] F9 Permanent checks added: no-picture lessons, refresh, admin fit, two devices
+- [ ] F10 Run the checks against real replies from the live model (needs a test key or saved replies)
+
 ## Notes
 - A1/A6 verified on the heart against live Wikimedia; the other topics wait for Wikimedia's block on this Mac to lift (A9 back-off confirmed working).
 - A3 verified end to end with a scripted model: check sent once with the numbered image, rejected label hidden, verdict saved and reused by the next learner without another check. Judged by eye: the check pictures make the wrong pointers (empty boxes, blank bubble areas) obvious.

@@ -250,6 +250,25 @@ async function openNotebook(id) {
   if (profile.get()) setTimeout(startTour, 700); // first time in a notebook: a short tour (once)
 }
 
+// Notebooks or pages changed on another device arrived: show them (never mid-lesson or mid-stroke).
+window.addEventListener('inkwell:remote', async e => {
+  const ids = new Set(e.detail.ids);
+  if (!$('#library').classList.contains('hidden')) return showLibrary();
+  if (!app.nb || $('#editor').classList.contains('hidden')) return;
+  const open = editor.page?.id;
+  for (const id of ids) if (id !== open) app.pages?.delete(id);
+  if (ids.has(app.nb.id)) {
+    const nb = await store.getNotebook(app.nb.id);
+    if (!nb) return showLibrary();
+    Object.assign(app.nb, nb); $('#nb-title').textContent = nb.title; updatePageInd();
+  }
+  if (open && ids.has(open) && !writer.busy) {
+    app.pages.delete(open);
+    const i = app.nb.pageIds.indexOf(open);
+    await goToPage(i >= 0 ? i : Math.min(app.pageIdx || 0, app.nb.pageIds.length - 1));
+  }
+});
+
 async function getPage(id) {
   let p = app.pages.get(id);
   if (!p) {
