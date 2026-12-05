@@ -111,10 +111,10 @@ async function models() {
   const list = await api('providers');
   $('#a-body').replaceChildren(
     h('h2', {}, 'Models'),
-    h('p', { class: 'lead' }, 'Learners use the first active model (lowest priority number). If it fails, the next one is tried. Handwriting needs a vision model. API keys are encrypted and never shown again.'),
+    h('p', { class: 'lead' }, 'Requests go to the active models suited to them, lowest priority number first. Models with the same priority share the load by weight. A model that is rate limited rests for the time it asks; one that is slow to start is skipped. API keys are encrypted and never shown again.'),
     h('div', { class: 'a-row' }, h('button', { class: 'btn primary', onclick: () => editModel() }, 'Add model')),
     list.length ? h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table' },
-      h('tr', {}, ...['Priority', 'Name', 'Model', 'Status', 'Vision', 'Key', 'Price (in / out per 1M)', ''].map(t => h('th', {}, t))),
+      h('tr', {}, ...['Priority', 'Name', 'Model', 'Status', 'Health (last hour)', 'Used for', 'Key', 'Price (in / out per 1M)', ''].map(t => h('th', {}, t))),
       ...list.map(p => {
         const result = h('span', { class: 'hint' });
         return h('tr', {},
@@ -126,7 +126,9 @@ async function models() {
             e.target.parentElement.querySelector('span').textContent = e.target.checked ? 'On' : 'Off';
             toast(e.target.checked ? `${p.name} is on.` : `${p.name} is off.`);
           }) }), h('i'), h('span', {}, p.active ? 'On' : 'Off'))),
-          h('td', {}, p.vision ? 'Yes' : 'No'),
+          h('td', {}, healthCell(p)),
+          h('td', {}, h('div', { class: 'hint' }, (() => { const r = ROLE_NAMES.filter(([x]) => !p.roles?.length || p.roles.includes(x)).filter(([x]) => p.vision || (x !== 'vision' && x !== 'check')); return r.length === ROLE_NAMES.length ? 'Everything' : r.map(([, n]) => n).join(', ') || '–'; })()),
+            p.max_concurrent || p.rpm || (p.weight || 1) > 1 ? h('div', { class: 'hint' }, [p.max_concurrent && `≤ ${p.max_concurrent} at once`, p.rpm && `≤ ${p.rpm}/min`, (p.weight || 1) > 1 && `weight ${p.weight}`].filter(Boolean).join(' · ')) : null),
           h('td', {}, p.has_key ? h('span', { class: 'pill-status on' }, 'Saved') : h('span', { class: 'pill-status off' }, 'None')),
           h('td', { class: 'num' }, `$${p.price_in} / $${p.price_out}`),
           h('td', {}, h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'nowrap' } },
@@ -136,6 +138,16 @@ async function models() {
             result));
       })))
       : h('div', { class: 'a-empty' }, 'No models yet. Add your Claude (Anthropic) key, or your own vLLM server, to let learners ask questions.'));
+}
+
+const ROLE_NAMES = [['lesson', 'Lessons'], ['vision', 'Reading handwriting'], ['helper', 'Background jobs'], ['check', 'Diagram checks']];
+function healthCell(p) {
+  const hh = p.health || {};
+  if (!p.active) return h('span', { class: 'hint' }, 'Off');
+  const rest = hh.restingUntil ? h('div', {}, h('span', { class: 'pill-status bad' }, `Resting until ${new Date(hh.restingUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`), ' ',
+    h('button', { class: 'btn sm ghost', onclick: run(async () => { await api('provider_save', { id: p.id, cooldown_until: null }); render(); }) }, 'Wake up')) : null;
+  return h('div', {}, rest || h('span', { class: 'pill-status on' }, hh.inFlight ? `Busy · ${hh.inFlight} now` : 'Ready'),
+    h('div', { class: 'hint' }, `${hh.lastHour || 0} requests${hh.failed ? ` · ${hh.failed} failed` : ''}${hh.firstMs != null ? ` · first reply ${(hh.firstMs / 1000).toFixed(1)} s` : ''}`));
 }
 
 function editModel(p) {
@@ -154,6 +166,11 @@ function editModel(p) {
   f.vision = h('input', { type: 'checkbox', checked: p.vision });
   f.active = h('input', { type: 'checkbox', checked: p.active });
   f.extra = h('input', { value: p.extra ? JSON.stringify(p.extra) : '', placeholder: '{"top_p": 0.9}', autocapitalize: 'off', spellcheck: 'false' });
+  f.max_concurrent = h('input', { type: 'number', min: 0, value: p.max_concurrent || '', placeholder: 'no limit' });
+  f.rpm = h('input', { type: 'number', min: 0, value: p.rpm || '', placeholder: 'no limit' });
+  f.weight = h('input', { type: 'number', min: 1, max: 100, value: p.weight || 1 });
+  const roles = p.roles?.length ? p.roles : ROLE_NAMES.map(([r]) => r);
+  f.roles = ROLE_NAMES.map(([r, n]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: r, checked: roles.includes(r) }), n));
   const form = h('form', { method: 'dialog' },
     h('h3', {}, isNew ? 'Add model' : 'Edit model'),
     isNew ? h('div', { class: 'preset-row' }, ...Object.entries(PRESETS).map(([k, v]) => h('button', { type: 'button', class: 'chip', onclick: () => { for (const key in v) if (f[key]) f[key].value = v[key]; } }, k))) : null,
@@ -161,6 +178,9 @@ function editModel(p) {
     field('Base URL', f.base_url), field('Model name', f.model), field('API key', f.api_key),
     h('div', { class: 'grid2' }, field('Priority (lower first)', f.priority), field('Extra request JSON (optional)', f.extra)),
     h('div', { class: 'grid2' }, field('Price per 1M input tokens (USD)', f.price_in), field('Price per 1M output tokens (USD)', f.price_out)),
+    h('div', { class: 'grid3' }, field('Max requests at once', f.max_concurrent), field('Max requests per minute', f.rpm), field('Weight', f.weight)),
+    h('div', { class: 'field' }, 'Use this model for'), h('div', { class: 'role-row' }, ...f.roles),
+    h('p', { class: 'hint' }, 'Tip: give "Diagram checks" and "Reading handwriting" to your strongest vision model, and "Background jobs" to a cheaper one.'),
     h('p', { class: 'hint' }, "Prices are only used to show costs. Copy them from your provider's pricing page."),
     h('label', { class: 'check' }, f.vision, 'Vision model (can read handwriting, needed for Start)'),
     h('label', { class: 'check' }, f.active, 'Active (learners can use it)'),
@@ -171,6 +191,8 @@ function editModel(p) {
       id: p.id, name: f.name.value.trim(), type: f.type.value, base_url: f.base_url.value.trim(), model: f.model.value.trim(),
       api_key: f.api_key.value.trim(), priority: +f.priority.value, price_in: +f.price_in.value, price_out: +f.price_out.value,
       vision: f.vision.checked, active: f.active.checked, extra: f.extra.value.trim(),
+      max_concurrent: +f.max_concurrent.value || null, rpm: +f.rpm.value || null, weight: +f.weight.value || 1,
+      roles: f.roles.map(l => l.querySelector('input')).filter(i => i.checked).map(i => i.value),
     });
     dlg.close(); toast('Saved.'); render();
   });

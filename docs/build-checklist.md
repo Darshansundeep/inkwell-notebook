@@ -12,9 +12,9 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 - [x] A3 AI pre-check before showing: a vision model confirms each pointer; doubtful labels are removed; verdicts shared
 - [x] A4 Pointer placement: ignore backgrounds/label boxes, nearest leader, bent/bracket leaders, join two-line labels, remove stray leaders
 - [x] A5 Converter repairs: `<use>` of `<symbol>`, clip paths / viewBox, stricter drawn-lettering detection
-- [~] A6 Smarter search: relax over-specific queries, English search terms, no textbook picture for abstract topics
+- [x] A6 Smarter search: relax over-specific queries, English search terms, no textbook picture for abstract topics
 - [x] A7 Fallback: AI drawing from a kit of correct parts (circuits, lab glassware, cells, forces…), then exact charts
-- [~] A8 Prepared library of common curriculum topics (admin: Prepare library, runs slowly and is checked)
+- [x] A8 Prepared library of common curriculum topics (admin: Prepare library, runs slowly and is checked)
 - [x] A9 Gentler with Wikimedia: one download at a time, shared "busy until" back-off
 
 ## B. Teaching experience
@@ -29,8 +29,8 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 - [x] C2 Shared drawing library that grows, with "Popular to draw"
 
 ## D. Models and reliability
-- [ ] D1 Several models with smart routing: limits, weights, roles, rest after rate limits, switch if slow to start
-- [ ] D2 Model health in Admin → Models
+- [x] D1 Several models with smart routing: limits, weights, roles, rest after rate limits, switch if slow to start
+- [x] D2 Model health in Admin → Models
 - [ ] D3 Server-issued pass for background requests (closes the quota trick)
 - [ ] D4 An answer stopped before anything was written doesn't count
 

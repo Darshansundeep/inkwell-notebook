@@ -85,3 +85,7 @@ code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 .prep-meter { margin: 6px 0 12px; height: 8px; }
 .prep-log { margin-top: 12px; display: grid; gap: 4px; font-size: 13.5px; max-height: 260px; overflow: auto; }
 .prep-log .good { color: #1f7a45; } .prep-log .bad { color: #b3261e; } .prep-log .muted { color: #77736b; }
+
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.role-row { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 6px; }
+@media (max-width: 600px) { .grid3 { grid-template-columns: 1fr; } }

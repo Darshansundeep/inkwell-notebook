@@ -6,7 +6,7 @@ import { findDiagram, diagramFit, goodEnough, commonsBusyUntil } from '../web/js
 import { loadLearner, saveLearnerState } from './learner.js';
 
 const DAY = 864e5;
-const PROVIDER_FIELDS = ['name', 'type', 'base_url', 'model', 'vision', 'active', 'priority', 'price_in', 'price_out', 'extra'];
+const PROVIDER_FIELDS = ['name', 'type', 'base_url', 'model', 'vision', 'active', 'priority', 'price_in', 'price_out', 'extra', 'max_concurrent', 'rpm', 'weight', 'roles', 'cooldown_until'];
 const publicProvider = p => ({ ...Object.fromEntries(PROVIDER_FIELDS.map(k => [k, p[k]])), id: p.id, has_key: !!p.api_key_enc, created_at: p.created_at });
 
 export const GET = handle(async request => {
@@ -79,7 +79,23 @@ export const GET = handle(async request => {
     const rows = await db('diagrams?select=key,query,status,source_title,source_page,license,author,size_bytes,uses,updated_at,excluded&order=updated_at.desc&limit=1000');
     return json({ rows, totalBytes: rows.reduce((a, r) => a + (r.size_bytes || 0), 0) });
   }
-  if (action === 'providers') return json((await db('providers?select=*&order=priority.asc,created_at.asc')).map(publicProvider));
+  if (action === 'providers') {
+    // With live health: requests in flight, answers, failures and average first-reply time in the last hour.
+    const hourAgo = new Date(Date.now() - 3600e3).toISOString(), stale = new Date(Date.now() - 5 * 60e3).toISOString();
+    const [list, load, usage] = await Promise.all([
+      db('providers?select=*&order=priority.asc,created_at.asc'),
+      db(`provider_load?started_at=gte.${q(stale)}&select=provider_id`).catch(() => []),
+      db(`usage?at=gte.${q(hourAgo)}&provider_id=not.is.null&select=provider_id,ok,first_ms&limit=20000`).catch(() => []),
+    ]);
+    return json(list.map(p => {
+      const mine = usage.filter(u => u.provider_id === p.id), times = mine.map(u => u.first_ms).filter(v => v != null);
+      return { ...publicProvider(p), health: {
+        inFlight: load.filter(l => l.provider_id === p.id).length, lastHour: mine.length, failed: mine.filter(u => !u.ok).length,
+        firstMs: times.length ? Math.round(times.reduce((a, b) => a + b, 0) / times.length) : null,
+        restingUntil: p.cooldown_until && new Date(p.cooldown_until) > new Date() ? p.cooldown_until : null,
+      } };
+    }));
+  }
   if (action === 'settings') return json(await getSettings());
   throw new HttpError(404, 'Unknown action.');
 });
@@ -173,6 +189,10 @@ export const POST = handle(async request => {
     for (const k of PROVIDER_FIELDS) if (k in b) row[k] = b[k];
     if ('type' in row && !['openai', 'anthropic'].includes(row.type)) throw new HttpError(400, 'Type must be openai or anthropic.');
     for (const k of ['priority', 'price_in', 'price_out']) if (k in row) row[k] = +row[k] || 0;
+    for (const k of ['max_concurrent', 'rpm']) if (k in row) row[k] = +row[k] > 0 ? Math.round(+row[k]) : null;
+    if ('weight' in row) row.weight = Math.max(1, Math.min(100, Math.round(+row.weight || 1)));
+    if ('roles' in row) row.roles = (Array.isArray(row.roles) ? row.roles : []).filter(r => ['lesson', 'vision', 'helper', 'check'].includes(r));
+    if ('cooldown_until' in row && row.cooldown_until !== null) delete row.cooldown_until; // only clearing it (Wake up) is allowed
     if (typeof row.extra === 'string') { try { row.extra = row.extra.trim() ? JSON.parse(row.extra) : null; } catch { throw new HttpError(400, 'Extra JSON is not valid.'); } }
     if (b.api_key === null) row.api_key_enc = null;               // remove the key
     else if (b.api_key) row.api_key_enc = encrypt(String(b.api_key).trim()); // new key; empty keeps the old one

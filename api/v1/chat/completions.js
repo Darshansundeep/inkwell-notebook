@@ -1,7 +1,7 @@
 // POST /api/v1/chat/completions — the app's only AI endpoint in hosted mode.
 // OpenAI-compatible in and out, so the app talks to it like any model server. The caller is a signed-in
 // learner; the real model, key and limits come from the admin panel.
-import { handle, json, currentUser, quotaFor, usedToday, db, decrypt, readJSON, HttpError } from '../../_lib.js';
+import { handle, json, currentUser, quotaFor, usedToday, db, decrypt, readJSON, HttpError, q } from '../../_lib.js';
 
 export const config = { maxDuration: 300 };
 
@@ -26,23 +26,75 @@ export const POST = handle(async request => {
   }
   if (kind === 'check') body.max_tokens = Math.min(+body.max_tokens || 900, 900); // a diagram check: short list of verdicts
 
-  const providers = await db('providers?active=eq.true&order=priority.asc,created_at.asc&select=*');
-  const candidates = providers.filter(p => !hasImage || p.vision);
-  if (!candidates.length) throw new HttpError(503, hasImage ? 'No model that can read handwriting is switched on yet. Please tell the Inkwell admin.' : 'No AI model is set up yet. Please tell the Inkwell admin.');
+  const role = kind === 'answer' ? (hasImage ? 'vision' : 'lesson') : kind;   // lesson | vision | helper | check
+  const needsVision = hasImage || kind === 'check';
+  const candidates = await routeModels(role, needsVision);
+  if (!candidates.length) throw new HttpError(503, needsVision ? 'No model that can read handwriting is switched on yet. Please tell the Inkwell admin.' : 'No AI model is set up yet. Please tell the Inkwell admin.');
 
-  // Try models in the admin's order; fall back to the next one if a model is down.
+  // Try models in routing order. A model that is rate limited rests; one that is slow to start is skipped
+  // (nothing has reached the learner yet, so switching is invisible).
   let lastError = '';
   for (const p of candidates) {
+    const [load] = await db('provider_load', { method: 'POST', prefer: 'return=representation', body: { provider_id: p.id } }).catch(() => [null]);
+    const done = () => load && db(`provider_load?id=eq.${q(load.id)}`, { method: 'DELETE' }).catch(() => {});
+    const t0 = Date.now(), ctrl = new AbortController();
+    const slow = setTimeout(() => ctrl.abort(), FIRST_REPLY_MS);   // covers connecting AND the first words
     try {
-      const upstream = await callProvider(p, body);
-      if (upstream.ok) return streamBack(p, upstream, profile, kind);
-      lastError = `${p.name}: ${upstream.status} ${(await upstream.text()).slice(0, 200)}`;
-    } catch (e) { lastError = `${p.name}: ${e.message}`; }
-    console.warn('provider failed', lastError);
+      const upstream = await callProvider(p, body, ctrl.signal);
+      if (!upstream.ok) {
+        clearTimeout(slow);
+        lastError = `${p.name}: ${upstream.status} ${(await upstream.text()).slice(0, 200)}`;
+        if ([429, 503, 529].includes(upstream.status)) await rest(p, +upstream.headers.get('retry-after') || 60);
+        done(); console.warn('provider failed', lastError); continue;
+      }
+      const reader = upstream.body.getReader();
+      const first = await reader.read();
+      clearTimeout(slow);
+      return streamBack(p, { reader, first }, profile, kind, { done, firstMs: Date.now() - t0 });
+    } catch (e) {
+      clearTimeout(slow);
+      if (ctrl.signal.aborted) { lastError = `${p.name}: no reply within ${FIRST_REPLY_MS / 1000}s`; await rest(p, 30); }
+      else lastError = `${p.name}: ${e.message}`;
+      done(); console.warn('provider failed', lastError);
+    }
   }
   await db('usage', { method: 'POST', body: { user_id: profile.id, model: 'none', ok: false, kind } });
   throw new HttpError(502, 'The AI model is not answering right now. Please try again in a minute.');
 });
+
+// ---------------------------------------------------------------- routing
+
+const FIRST_REPLY_MS = 15000;
+const rest = (p, secs) => db(`providers?id=eq.${q(p.id)}`, { method: 'PATCH', body: { cooldown_until: new Date(Date.now() + Math.min(600, Math.max(10, secs)) * 1000).toISOString() } }).catch(() => {});
+
+// The models to try, in order: suited to this kind of request, not resting, under their limits; equally
+// preferred models share the load by weight. Busy or resting models are kept at the end as a last resort.
+async function routeModels(role, needsVision) {
+  const minuteAgo = new Date(Date.now() - 60000).toISOString(), stale = new Date(Date.now() - 5 * 60000).toISOString();
+  const [providers, load, recent] = await Promise.all([
+    db('providers?active=eq.true&order=priority.asc,created_at.asc&select=*'),
+    db(`provider_load?started_at=gte.${q(stale)}&select=provider_id`).catch(() => []),
+    db(`usage?at=gte.${q(minuteAgo)}&provider_id=not.is.null&select=provider_id&limit=5000`).catch(() => []),
+  ]);
+  db(`provider_load?started_at=lt.${q(stale)}`, { method: 'DELETE' }).catch(() => {}); // forget crashed requests
+  const count = (rows, id) => rows.reduce((n, r) => n + (r.provider_id === id), 0);
+  const suited = providers.filter(p => (!needsVision || p.vision) && (!p.roles?.length || p.roles.includes(role)));
+  const now = Date.now(), ready = [], later = [];
+  for (const p of suited) {
+    const resting = p.cooldown_until && new Date(p.cooldown_until).getTime() > now;
+    const full = (p.max_concurrent && count(load, p.id) >= p.max_concurrent) || (p.rpm && count(recent, p.id) >= p.rpm);
+    (resting || full ? later : ready).push(p);
+  }
+  // Within each priority level, a weighted random order spreads requests across equal models.
+  const byPriority = new Map();
+  for (const p of ready) (byPriority.get(p.priority) || byPriority.set(p.priority, []).get(p.priority)).push(p);
+  const ordered = [];
+  for (const prio of [...byPriority.keys()].sort((a, b) => a - b)) {
+    const group = byPriority.get(prio).map(p => ({ p, key: Math.random() ** (1 / Math.max(1, +p.weight || 1)) }));
+    group.sort((a, b) => b.key - a.key).forEach(g => ordered.push(g.p));
+  }
+  return [...ordered, ...later.filter(p => !(p.cooldown_until && new Date(p.cooldown_until).getTime() > now)), ...later.filter(p => p.cooldown_until && new Date(p.cooldown_until).getTime() > now)];
+}
 
 // ---------------------------------------------------------------- providers
 
@@ -63,13 +115,13 @@ function toAnthropic(messages) {
   return { system, messages: out };
 }
 
-async function callProvider(p, body) {
+async function callProvider(p, body, signal) {
   const key = decrypt(p.api_key_enc);
   const extra = p.extra || {};
   if (p.type === 'anthropic') {
     const { system, messages } = toAnthropic(body.messages);
     return fetch(p.base_url.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/messages', {
-      method: 'POST',
+      method: 'POST', signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
         model: p.model, max_tokens: Math.min(+body.max_tokens || 12000, 16000), stream: true, messages,
@@ -80,7 +132,7 @@ async function callProvider(p, body) {
     });
   }
   return fetch(p.base_url.replace(/\/+$/, '') + '/chat/completions', {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
     body: JSON.stringify({
       messages: body.messages, model: p.model, stream: true, stream_options: { include_usage: true },
@@ -92,19 +144,19 @@ async function callProvider(p, body) {
 
 // ---------------------------------------------------------------- stream back + metering
 
-function streamBack(p, upstream, profile, kind = 'answer') {
+function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () => {}, firstMs = null } = {}) {
   const enc = new TextEncoder(), dec = new TextDecoder();
   const usage = { input: 0, output: 0 };
   const send = (controller, obj) => controller.enqueue(enc.encode(`data: ${typeof obj === 'string' ? obj : JSON.stringify(obj)}\n\n`));
 
   const stream = new ReadableStream({
     async start(controller) {
-      const reader = upstream.body.getReader();
-      let buf = '', ok = true, chars = 0;
+      let buf = '', ok = true, chars = 0, pending = first;
       try {
         for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
+          const { value, done: end } = pending || await reader.read();
+          pending = null;
+          if (end) break;
           buf += dec.decode(value, { stream: true });
           let i;
           while ((i = buf.indexOf('\n')) >= 0) {
@@ -138,8 +190,9 @@ function streamBack(p, upstream, profile, kind = 'answer') {
       // Record usage before the function finishes.
       const cost = (usage.input * (+p.price_in || 0) + usage.output * (+p.price_out || 0)) / 1e6;
       try {
-        await db('usage', { method: 'POST', body: { user_id: profile.id, provider_id: p.id, model: p.model, input_tokens: usage.input, output_tokens: usage.output, cost_usd: cost, ok, kind } });
+        await db('usage', { method: 'POST', body: { user_id: profile.id, provider_id: p.id, model: p.model, input_tokens: usage.input, output_tokens: usage.output, cost_usd: cost, ok, kind, first_ms: firstMs } });
       } catch (e) { console.error('usage write failed', e.message); }
+      await done(); // this model has one request fewer in flight
       controller.close();
     },
   });
