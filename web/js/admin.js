@@ -421,27 +421,114 @@ async function invites() {
 
 let answerFilter = 'all';
 async function answers() {
-  const { rows, week } = await api(`answers&filter=${answerFilter}`);
+  const [{ week }, people] = await Promise.all([api(`answers&filter=${answerFilter}`), api('answer_users')]);
   const pct = week.liked + week.disliked ? Math.round(week.liked / (week.liked + week.disliked) * 100) : null;
   const chip = (key, label) => h('button', { class: 'chip' + (answerFilter === key ? ' active' : ''), onclick: () => { answerFilter = key; render(); } }, label);
-  // Conversations: one learner's questions in one notebook, close together in time, oldest first.
-  const threads = [];
-  for (const r of [...rows].reverse()) {
-    const t = threads.findLast(x => x.user === r.user_id && x.nb === r.notebook_id && new Date(r.at) - new Date(x.last) < 3 * 3600e3);
-    if (t) { t.turns.push(r); t.last = r.at; } else threads.push({ user: r.user_id, nb: r.notebook_id, email: r.profiles?.email || '', first: r.at, last: r.at, turns: [r] });
-  }
-  threads.reverse();
-  const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); e.target._load?.(); } }), { rootMargin: '300px' });
+  const list = people.filter(u => answerFilter === 'all' || (answerFilter === 'disliked' && u.disliked) || (answerFilter === 'liked' && u.liked) || (answerFilter === 'repeated' && u.repeated));
   $('#a-body').replaceChildren(...[
-    h('h2', {}, 'Answers'),
-    h('p', { class: 'lead' }, 'Each learner\'s lessons as they happened: what they asked, and the page Inkwell wrote back (with its diagram), then their next question. 👍/👎 and questions asked again show how well each answer worked. Learners\' questions are private: let learners and parents know admins can see them.'),
-    h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
+    h('div', { class: 'a-row', style: { justifyContent: 'space-between', alignItems: 'flex-end' } },
+      h('div', {}, h('h2', {}, 'Answers'), h('p', { class: 'lead', style: { marginBottom: 0 } }, 'Each learner\'s lessons: what they asked and the page Inkwell wrote back. Open a learner, then a lesson, to see it in full. Learners\' questions are private: let learners and parents know admins can see them.')),
+      h('div', { class: 'a-row', style: { margin: 0 } },
+        h('button', { class: 'btn', onclick: run(() => exportExcel()) }, 'Download all (Excel)'))),
+    h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', marginTop: '16px' } },
       tile('Answers, last 7 days', n(week.answers)), tile('Liked', pct == null ? '–' : `${pct}%`, `${week.liked} 👍 · ${week.disliked} 👎`),
       tile('Disliked', n(week.disliked), 'need a look'), tile('Asked again', n(week.repeated), 'questions repeated soon after')),
     week.topRepeated?.length ? h('div', { class: 'card' }, h('h3', {}, 'Most repeated topics this week'),
       h('div', { class: 'm-meta' }, ...week.topRepeated.map(([t, c]) => h('span', { class: 'chip-soft' }, `${t} · asked again ${c}×`)))) : null,
-    h('div', { class: 'a-row' }, chip('all', 'All'), chip('disliked', '👎 Disliked'), chip('liked', '👍 Liked'), chip('repeated', '🔁 Asked again')),
-    threads.length ? h('div', { class: 'ans-list' }, ...threads.map(t => threadCard(t, seen))) : h('div', { class: 'a-empty' }, answerFilter === 'all' ? 'No lessons yet. They appear here as learners ask questions.' : 'Nothing here yet.')].filter(Boolean));
+    h('div', { class: 'a-row' }, chip('all', 'All learners'), chip('disliked', '👎 With dislikes'), chip('liked', '👍 With likes'), chip('repeated', '🔁 Asked again'),
+      h('input', { class: 'a-search', placeholder: 'Find a learner', oninput: e => { const t = e.target.value.toLowerCase(); $$('.ans-person').forEach(el => el.classList.toggle('hidden', !el.dataset.name.includes(t))); } })),
+    list.length ? h('div', { class: 'ans-list' }, ...list.map(personRow)) : h('div', { class: 'a-empty' }, answerFilter === 'all' ? 'No lessons yet. They appear here as learners ask questions.' : 'Nobody here yet.'),
+  ].filter(Boolean));
+}
+const ago = t => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 60 ? `${Math.max(1, m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+const toggleOpen = (row, body, load) => async () => { const open = !row.classList.contains('open'); row.classList.toggle('open', open); if (open && !body.dataset.loaded) { body.dataset.loaded = '1'; await load(); } };
+// One line per learner; opening it lists their lessons, one line each.
+function personRow(u) {
+  const body = h('div', { class: 'ans-body' }, h('p', { class: 'hint' }, 'Loading…'));
+  const row = h('div', { class: 'ans-person', 'data-name': loginName(u.email).toLowerCase() });
+  const head = h('button', { class: 'ans-line', type: 'button' },
+    h('b', {}, loginName(u.email)),
+    h('span', { class: 'hint' }, `${u.lessons} lesson${u.lessons === 1 ? '' : 's'} · ${u.answers} answer${u.answers === 1 ? '' : 's'} · last ${ago(u.last)}`),
+    h('span', { class: 'm-meta' }, u.liked ? h('span', { class: 'pill-status on' }, `👍 ${u.liked}`) : null, u.disliked ? h('span', { class: 'pill-status bad' }, `👎 ${u.disliked}`) : null, u.repeated ? h('span', { class: 'pill-status bad' }, `🔁 ${u.repeated}`) : null),
+    h('span', { class: 'ans-chev' }, '›'));
+  head.onclick = toggleOpen(row, body, async () => {
+    const { rows } = await api(`answers&filter=${answerFilter}&user=${encodeURIComponent(u.user_id)}`);
+    const threads = makeThreads(rows), seen = pageObserver();
+    body.replaceChildren(
+      h('div', { class: 'a-row', style: { margin: '4px 0 8px' } },
+        h('button', { class: 'btn sm', onclick: run(() => exportExcel(u)) }, 'Download (Excel)'),
+        h('button', { class: 'btn sm', onclick: run(() => exportPdf(u, threads)) }, 'Save as PDF')),
+      ...(threads.length ? threads.map(t => lessonRow(t, seen)) : [h('p', { class: 'hint' }, 'Nothing for this filter.')]));
+  });
+  row.append(head, body);
+  return row;
+}
+function makeThreads(rows) {
+  const threads = [];
+  for (const r of [...rows].sort((a, b) => a.at.localeCompare(b.at))) {
+    const t = threads.findLast(x => x.nb === r.notebook_id && new Date(r.at) - new Date(x.last) < 3 * 3600e3);
+    if (t) { t.turns.push(r); t.last = r.at; } else threads.push({ nb: r.notebook_id, email: r.profiles?.email || '', first: r.at, last: r.at, turns: [r] });
+  }
+  return threads.reverse();
+}
+const pageObserver = () => new IntersectionObserver(function (es) { es.forEach(e => { if (e.isIntersecting) { this.unobserve(e.target); e.target._load?.(); } }); }, { rootMargin: '300px' });
+// One line per lesson; opening it shows the whole conversation with its pages.
+function lessonRow(t, seen) {
+  const when = d => new Date(d).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const body = h('div', { class: 'ans-body' });
+  const row = h('div', { class: 'ans-lesson' });
+  const bad = t.turns.filter(r => r.rating === -1).length, rep = t.turns.some(r => r.repeats || r.repeat_of);
+  const head = h('button', { class: 'ans-line', type: 'button' },
+    h('b', {}, t.turns[0].topic || shownQuestion(t.turns[0]) || 'Lesson'),
+    h('span', { class: 'hint' }, `${when(t.first)} · ${t.turns.length} question${t.turns.length === 1 ? '' : 's'} · "${shownQuestion(t.turns[0]).slice(0, 70)}"`),
+    h('span', { class: 'm-meta' }, bad ? h('span', { class: 'pill-status bad' }, `👎 ${bad}`) : null, rep ? h('span', { class: 'pill-status bad' }, '🔁') : null),
+    h('span', { class: 'ans-chev' }, '›'));
+  head.onclick = toggleOpen(row, body, async () => {
+    body.replaceChildren(...[
+      t.turns[0].kind === 'answer' ? h('p', { class: 'hint', style: { margin: 0 } }, 'This lesson started before its question was saved, so it begins with the learner\'s answers.') : null,
+      ...t.turns.map(r => turnView(r, seen))].filter(Boolean));
+  });
+  row.append(head, body);
+  return row;
+}
+
+// Downloads for evaluation: Excel (a CSV that Excel opens) and a printable PDF with the page pictures.
+async function exportExcel(u) {
+  const rows = await api(`answers_export${u ? `&user=${encodeURIComponent(u.user_id)}` : ''}&days=180`);
+  const cells = [['Date', 'Time', 'Learner', 'Topic', 'Subject', 'Type', 'Inkwell asked (Your turn)', 'Learner asked / answered', 'Inkwell answered', 'Pictures used', 'Rating', 'Reason', 'Asked again']];
+  for (const r of rows) {
+    const d = new Date(r.at);
+    cells.push([d.toLocaleDateString(), d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), loginName(r.profiles?.email || ''), r.topic || '', r.subject || '', KIND_ASK[r.kind] || r.kind,
+      r.check || '', shownQuestion(r), String(r.response || '').replace(/\n+/g, ' / '), (r.labels || []).join('; '), r.rating === 1 ? 'Liked' : r.rating === -1 ? 'Disliked' : '', r.rating_note || '', r.repeats || (r.repeat_of ? 'repeat' : '')]);
+  }
+  const csv = '﻿' + cells.map(row => row.map(v => { const t = String(v ?? ''); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(',')).join('\r\n');
+  const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: `inkwell-answers-${u ? loginName(u.email).replace(/\W+/g, '-') : 'all'}-${new Date().toISOString().slice(0, 10)}.csv` });
+  document.body.append(a); a.click(); a.remove();
+  toast(`Downloaded ${rows.length} answer${rows.length === 1 ? '' : 's'}. It opens in Excel.`);
+}
+async function exportPdf(u, threads) {
+  const w = window.open('', '_blank');
+  if (!w) return toast('Allow pop-ups for this page to save a PDF.', 6000);
+  w.document.write('<!doctype html><meta charset="utf-8"><title>Inkwell lessons</title><p style="font:16px system-ui;padding:24px">Preparing the lessons…</p>');
+  const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let html = `<!doctype html><meta charset="utf-8"><title>Inkwell lessons · ${esc(loginName(u.email))}</title>
+  <style>body{font:14px/1.5 system-ui,sans-serif;color:#1d2433;margin:28px}h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:26px 0 6px;border-top:1px solid #ddd;padding-top:14px}
+  .q{background:#eef2fd;border-radius:10px;padding:6px 10px;margin:8px 0;display:inline-block}.c{background:#f3eefc;border-radius:10px;padding:6px 10px;margin:8px 0;display:inline-block;color:#5a2f9a}
+  .m{color:#666;font-size:12px}img{width:420px;max-width:100%;border:1px solid #ddd;border-radius:8px;margin:6px 0;display:block}.turn{break-inside:avoid;margin-bottom:10px}pre{white-space:pre-wrap;font:inherit;margin:4px 0}
+  @media print{body{margin:12mm}}</style>
+  <h1>${esc(loginName(u.email))}: lessons</h1><p class="m">Printed ${esc(new Date().toLocaleString())} from Inkwell admin · ${threads.length} lesson${threads.length === 1 ? '' : 's'}</p>`;
+  for (const t of threads) {
+    html += `<h2>${esc(t.turns[0].topic || 'Lesson')} <span class="m">· ${esc(new Date(t.first).toLocaleString())}</span></h2>`;
+    for (const r of t.turns) {
+      let pics = [];
+      try { pics = (await api(`answer_pages&id=${r.id}`)).snapshots || []; } catch { /* text only */ }
+      html += `<div class="turn">${r.check ? `<div class="c">Inkwell asked: Your turn: ${esc(r.check)}</div><br>` : ''}<div class="q"><b>${esc(KIND_ASK[r.kind] || 'Asked')}:</b> ${esc(shownQuestion(r))}</div>
+        ${pics.map(src => `<img src="${src}">`).join('') || `<pre>${esc(r.response)}</pre>`}
+        <div class="m">${r.rating === 1 ? '👍 Liked' : r.rating === -1 ? `👎 ${esc(r.rating_note || 'Disliked')}` : ''} ${r.repeats ? `· asked again ${r.repeats}×` : ''}</div></div>`;
+    }
+  }
+  html += '<script>window.onload=()=>setTimeout(()=>print(),300)<\/script>';
+  w.document.open(); w.document.write(html); w.document.close();
 }
 // Lessons saved before the handwriting was read back: the AI's reading of it is the first line of the answer.
 function shownQuestion(r) {
@@ -450,15 +537,6 @@ function shownQuestion(r) {
   return first && !first.startsWith('#') && !first.startsWith('[') && first.length < 200 ? first : (r.question || '(question)');
 }
 const KIND_ASK = { lesson: 'Asked', answer: 'Learner answered', hint: 'Asked for a hint', drawing: 'Asked about their drawing', review: 'Daily review' };
-function threadCard(t, seen) {
-  const when = d => new Date(d).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const bad = t.turns.some(r => r.rating === -1 || r.repeats);
-  return h('article', { class: 'ans-thread' + (bad ? ' bad' : '') },
-    h('div', { class: 'ans-head' }, h('b', {}, t.turns[0].topic || t.turns[0].question || 'Lesson'),
-      h('span', { class: 'hint' }, `${loginName(t.email)} · ${when(t.first)}${t.turns.length > 1 ? ` · ${t.turns.length} questions` : ''}`)),
-    t.turns[0].kind === 'answer' && answerFilter === 'all' ? h('p', { class: 'hint', style: { margin: 0 } }, 'This lesson started before its question was saved (or earlier than the last 200 answers), so it begins with the learner\'s answers.') : null,
-    ...t.turns.map(r => turnView(r, seen)));
-}
 function turnView(r, seen) {
   const pages = h('div', { class: 'ans-pages' }, h('span', { class: 'hint' }, 'Loading the page…'));
   pages._load = async () => {

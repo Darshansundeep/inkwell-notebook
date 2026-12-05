@@ -37,6 +37,11 @@ export const POST = handle(async request => {
       await db(`answer_log?id=eq.${q(repeatOf)}`, { method: 'PATCH', body: { repeats: (orig?.repeats || 0) + 1 } }).catch(() => {});
     }
   }
+  // Storage: page pictures are kept for 60 days (questions and answer text always stay).
+  if (Math.random() < 0.03) {
+    const old = new Date(Date.now() - 60 * 864e5).toISOString();
+    db(`answer_log?at=lt.${q(old)}&pictures->snapshots=not.is.null`, { method: 'PATCH', body: { pictures: { labels: [], snapshots: null, pruned: true } } }).catch(() => {});
+  }
   const [row] = await db('answer_log', { method: 'POST', prefer: 'return=representation', body: {
     user_id: profile.id, notebook_id: cut(b.notebookId, 60), kind, question, topic: cut(b.topic, 120), subject: cut(b.subject, 60),
     response: cut(b.response, 6000), repeat_of: repeatOf,

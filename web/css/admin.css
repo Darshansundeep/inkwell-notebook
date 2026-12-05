@@ -183,3 +183,18 @@ code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 .ans-check { justify-self: start; max-width: min(640px, 100%); background: #f3eefc; border-radius: 14px 14px 4px 14px; padding: 8px 12px; display: grid; gap: 2px; }
 .ans-check small { color: var(--muted); font-size: 12px; font-weight: 600; }
 .ans-check span { color: #5a2f9a; overflow-wrap: anywhere; }
+
+/* Answers: learners, then lessons, then the conversation */
+.ans-person, .ans-lesson { background: var(--surface); border-radius: 14px; box-shadow: 0 0 0 1px rgba(28, 24, 16, .06); min-width: 0; }
+.ans-person.hidden { display: none; }
+.ans-lesson { box-shadow: 0 0 0 1px rgba(28, 24, 16, .08); margin: 0 0 8px; }
+.ans-line { width: 100%; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) auto 20px; gap: 12px; align-items: center; text-align: left; background: none; border: 0; padding: 12px 16px; font: inherit; cursor: pointer; border-radius: 14px; }
+.ans-line:hover { background: #faf9f6; }
+.ans-line b { overflow-wrap: anywhere; }
+.ans-line .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ans-chev { font-size: 20px; color: var(--muted); transition: transform .15s; }
+.open > .ans-line .ans-chev { transform: rotate(90deg); }
+.ans-body { display: none; padding: 0 16px 14px; }
+.open > .ans-body { display: grid; gap: 12px; }
+.ans-lesson .ans-body { gap: 10px; }
+@media (max-width: 700px) { .ans-line { grid-template-columns: minmax(0, 1fr) 20px; } .ans-line .hint, .ans-line .m-meta { grid-column: 1; } }

@@ -429,7 +429,8 @@ app.logAnswer = async ({ question, raw, pictures, kind, pages = [], check = '' }
   if (!question) question = String(answerParts(raw).find(x => /^question$/i.test(String(x.type || '')))?.text || '').trim() || '(handwritten question)';
   // What the learner saw: a small picture of each page of the answer (their writing, the diagram, the text).
   const snapshots = [];
-  for (const pg of pages.slice(0, 2)) { try { if (pg?.strokes?.length) snapshots.push(imageOnce(renderPage(pg, 620), 'image/jpeg', 0.7)); } catch { /* skip */ } }
+  // One small picture (the first page of the answer, where its diagram is): about 20 KB.
+  for (const pg of pages.slice(0, 1)) { try { if (pg?.strokes?.length) snapshots.push(imageOnce(renderPage(pg, 500), 'image/jpeg', 0.55)); } catch { /* skip */ } }
   try {
     const r = await fetch('/api/answers', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' },
       body: JSON.stringify({ question, response: plainAnswer(raw), topic: L.topic || '', subject: L.subject || '', kind, pictures, snapshots, check, notebookId: app.nb.id }) });
