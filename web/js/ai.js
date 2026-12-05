@@ -719,21 +719,24 @@ Read their writing in that context and decide:
   layoutDiagram(s, part) {
     const avail = RIGHT - MARGIN_X;
     let d;
-    try { d = layoutDiagram(s.hand, part, avail / s.k); } catch (e) { console.warn('diagram failed', e, part); }
+    // On phones the writing is scaled up a lot to stay readable; diagram labels are scaled up less, so the
+    // picture itself keeps most of the width (otherwise a heart ends up a few centimetres wide).
+    const dk = s.k > 1.3 ? Math.max(1.3, s.k * 0.68) : s.k;
+    try { d = layoutDiagram(s.hand, part, avail / dk); } catch (e) { console.warn('diagram failed', e, part); }
     if (!d) return;
     const lift = s.g.practice ? 100 * s.k : s.g.step - 26 * s.k;
     let top = s.y - lift;
-    const dh = d.h * s.k;
+    const dh = d.h * dk;
     if (top + dh > BOTTOM) {
       if (s.planning || top > s.g.top + s.g.step) { this.newPage(s); top = s.g.top - lift; }
     }
-    for (const a of d.anchors || []) (s.anchors ||= []).push({ text: a.text, x: a.x * s.k + MARGIN_X, y: a.y * s.k + top });
+    for (const a of d.anchors || []) (s.anchors ||= []).push({ text: a.text, x: a.x * dk + MARGIN_X, y: a.y * dk + top });
     this.pause(s, 300);
     let phase = d.ops[0]?.phase;
     for (const op of d.ops) {
       if (op.phase !== phase) { this.pause(s, 350); phase = op.phase; } // shapes, then arrows, then labels
       const pts = op.pts;
-      for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * s.k + MARGIN_X; pts[i + 1] = pts[i + 1] * s.k + top; }
+      for (let i = 0; i < pts.length; i += 2) { pts[i] = pts[i] * dk + MARGIN_X; pts[i + 1] = pts[i + 1] * dk + top; }
       // Lines and boxes are drawn a bit faster than lettering, like a teacher sketching.
       const inkBlack = /sketch|drawing|picture|illustration|label|real|textbook|photo|scene|template/i.test(String(part.kind || '')) && !op.text;
       const color = op.grey ? this.ink(s, 'grey') : inkBlack ? (s.board ? '#f4f1e6' : '#24221e') : undefined;

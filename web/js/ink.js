@@ -48,6 +48,7 @@ export function makeStroke(tool, color, size, pts, extra = {}) {
 
 // minW: the thinnest a line may be, in page units (so ink stays readable on a small, zoomed-out screen).
 export function drawStroke(ctx, s, pts = s.pts, minW = 0) {
+  if (s.ai) minW = 0;   // the app's own drawings (fine shading, diagram lines) keep their designed width
   const t = TOOLS[s.tool] || TOOLS.pen;
   const n = pts.length / 3 | 0;
   if (!n) return;
