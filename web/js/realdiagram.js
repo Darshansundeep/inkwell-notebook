@@ -11,9 +11,16 @@ const OK_LICENSE = /^(public domain|pd|cc0|cc[ -]?by(-sa)?([ -][\d.]+)?( [a-z]+)
 const words = s => String(s).toLowerCase().replace(/\.svg$/, '').split(/[^a-z0-9]+/).filter(w => w.length > 2);
 
 const sleep = ms => new Promise(res => setTimeout(res, ms));
+// When Wikimedia asks for a long pause (HTTP 429 with Retry-After), callers get a BusyError with the time
+// it is free again, so they can stop asking until then (shared across learners on the server).
+export class BusyError extends Error { constructor(until) { super('Wikimedia Commons is busy'); this.until = until; } }
+let busyUntil = 0;
+export const commonsBusyUntil = () => busyUntil;
+export const setCommonsBusyUntil = t => { busyUntil = Math.max(busyUntil, +t || 0); };
 // Fetch with back-off: Wikimedia answers 429 when asked too often.
 // Never waits past `deadline` (ms timestamp): a learner should not sit waiting for a picture.
 async function politeFetch(url, fetchFn, headers, deadline = Infinity, tries = 3) {
+  if (Date.now() < busyUntil) throw new BusyError(busyUntil);
   for (let i = 0; i < tries; i++) {
     if (Date.now() > deadline) return null;
     try {
@@ -22,10 +29,12 @@ async function politeFetch(url, fetchFn, headers, deadline = Infinity, tries = 3
       const r = await fetchFn(url, { headers, ...(ctrl ? { signal: ctrl.signal } : {}) });
       clearTimeout(timer);
       if (r.status !== 429 && r.status !== 503) return r;
-      const wait = Math.min(4, +r.headers.get('retry-after') || 1.5 * (i + 1)) * 1000;
+      const asked = +r.headers.get('retry-after') || 0;
+      if (asked > 20) { busyUntil = Date.now() + asked * 1000; throw new BusyError(busyUntil); } // a long pause: stop for everyone
+      const wait = Math.min(4, asked || 1.5 * (i + 1)) * 1000;
       if (Date.now() + wait > deadline) return null;
       await sleep(wait);
-    } catch { if (Date.now() + 800 > deadline) return null; await sleep(800); }
+    } catch (e) { if (e instanceof BusyError) throw e; if (Date.now() + 800 > deadline) return null; await sleep(800); }
   }
   return null;
 }
@@ -35,6 +44,9 @@ async function getJSON(url, fetchFn, headers, deadline) {
   if (r?.ok && t.startsWith('{')) return JSON.parse(t);
   throw new Error('Wikimedia Commons did not answer');
 }
+
+const WRONG_SUBJECT = /cancer|tumou?r|carcinoma|metasta|staging|\bstage\s*\d|\bcruk\b|disease|syndrome|disorder|lesion|surgery|surgical|fracture|injur/i;
+const LANG_NAMES = /japanese|korean|turkish|hebrew|greek|dutch|polish|swedish|indonesian|vietnamese|thai|ukrainian|catalan|romanian|czech|hungarian|bengali|tamil|telugu|marathi|urdu|nepali|malay|filipino|tagalog|swahili|esperanto|latin\b/i;
 
 // Returns licensed SVG diagrams for a topic, best first.
 export async function searchCommons(query, { fetchFn = fetch, headers = {}, exclude = [], deadline = Infinity } = {}) {
@@ -60,11 +72,16 @@ export async function searchCommons(query, { fetchFn = fetch, headers = {}, excl
     if (!OK_LICENSE.test(license)) continue;
     const tw = words(title);
     const have = new Set(tw.map(stem));
-    if (need.length && !need.every(w => have.has(w))) continue;
-    let score = 20 - (p.index || 0) * 0.5;
+    // Most of the topic's key words must be in the file name ("suspension" alone must not match a
+    // bridge for "car suspension"), but not every word ("earth layers" may be "earth structure").
+    const got = need.filter(w => have.has(w)).length;
+    if (need.length && (got === 0 || (need.length >= 2 && got / need.length < 0.5))) continue;
+    if (WRONG_SUBJECT.test(title) && !WRONG_SUBJECT.test(query)) continue; // disease and cancer-staging plates
+    let score = 20 - (p.index || 0) * 0.5 + (got / Math.max(1, need.length)) * 10;
     score += tw.filter(w => qw.has(w)).length * 4;
     if (/(^|[-_ (])en([)._ -]|$)|english/i.test(title)) score += 8;
     // labels in another language
+    if (LANG_NAMES.test(title)) score -= 16;
     if (/(^|[-_ (])(ar|fa|eo|es|fr|de|it|pt|ru|rus|zh|zh-hans|zh-hant|zh-tw|ja|ko|hi|bn|ta|te|ml|mr|pa|gu|kn|ur|tr|pl|nl|sv|no|nb|da|fi|cs|sk|hu|ro|el|he|uk|vi|id|ms|th|ca|gl|eu|hr|sr|sl|bg|lt|lv|et|is|ga|cy|az|kk|ka|hy|sq|mk|bs|af|sw|be|lmo|su|ast|oc|la)([-_ .)0-9]|$)/i.test(title.replace(/\.svg$/i, ' ')) || /farsi|persian|arabic|spanish|french|german|russian|chinese|hindi|italian|portuguese/i.test(title)) score -= 16;
     if (/diagram|labell?ed|anatomy|structure|cross.?section|parts/i.test(title)) score += 2;
     if (/numlabel|numbered|numbers|blank|unlabell?ed|no.?text|without.?text|\bclean\b|map|flag|logo|icon|simple/i.test(title)) score -= 10;
@@ -87,26 +104,52 @@ export async function searchCommons(query, { fetchFn = fetch, headers = {}, excl
 // lettering was turned into drawn shapes (it would be redrawn as blotchy ink).
 // Does a label the AI wants ("Right atrium") name a part of this diagram? Direction and size words
 // (left, right, upper…) don't count on their own, so "Right atrium" never matches "Right lung".
-const GENERIC = new Set(['left', 'right', 'upper', 'lower', 'top', 'bottom', 'front', 'back', 'inner', 'outer', 'middle', 'main', 'small', 'large', 'big', 'the', 'and', 'of', 'part', 'side']);
+// Words that qualify a part: on their own they never make a match, and opposite qualifiers never match
+// ("Right atrium" is not "Right lung"; "Small intestine" is not "Large intestine").
+const GENERIC = new Set(['left', 'right', 'upper', 'lower', 'top', 'bottom', 'front', 'back', 'inner', 'outer', 'middle', 'main', 'small', 'large', 'big',
+  'anterior', 'posterior', 'superior', 'inferior', 'internal', 'external', 'major', 'minor', 'the', 'and', 'of', 'part', 'side']);
+const OPPOSITE = [['left', 'right'], ['upper', 'lower'], ['top', 'bottom'], ['front', 'back'], ['inner', 'outer'], ['small', 'large'], ['anterior', 'posterior'],
+  ['superior', 'inferior'], ['internal', 'external'], ['major', 'minor'], ['intake', 'exhaust'], ['fine', 'coarse'], ['upper', 'inner'], ['outer', 'lower']];
+// Common textbook synonyms (both directions), so "Eardrum" finds "Tympanic membrane".
+const SYNONYMS = [['eardrum', 'tympanic membrane'], ['pinna', 'auricle'], ['hammer', 'malleus'], ['anvil', 'incus'], ['stirrup', 'stapes'],
+  ['oesophagus', 'esophagus'], ['gullet', 'esophagus'], ['brain stem', 'brainstem'], ['windpipe', 'trachea'], ['voice box', 'larynx'],
+  ['backbone', 'vertebral column'], ['spine', 'vertebral column'], ['collarbone', 'clavicle'], ['breastbone', 'sternum'], ['kneecap', 'patella'],
+  ['shoulder blade', 'scapula'], ['thigh bone', 'femur'], ['skull', 'cranium'], ['jawbone', 'mandible'], ['ribs', 'rib cage'],
+  ['white of the eye', 'sclera'], ['blind spot', 'optic disc'], ['yellow spot', 'fovea'], ['auricle', 'atrium'],
+  ['cell membrane', 'plasma membrane'], ['cell wall', 'cellulose wall'], ['nucleus', 'cell nucleus'], ['ovule', 'ovules'],
+  ['large intestine', 'colon'], ['food pipe', 'esophagus'], ['gall bladder', 'gallbladder']];
 const lwords = t => String(t).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
-const stemW = w => w.replace(/(ies|es|s)$/, '');
-export function labelScore(want, part) {
-  const a = lwords(want).join(' '), b = lwords(part).join(' ');
+// Plurals only: "ribosomes" → "ribosome", "arteries" → "artery", "valves" → "valve"; not "glass" or "bus".
+const stemW = w => w.length > 4 && w.endsWith('ies') ? w.slice(0, -3) + 'y' : w.length > 3 && w.endsWith('s') && !/(ss|us|is)$/.test(w) ? w.slice(0, -1) : w;
+const canon = t => lwords(t).map(stemW).join(' ');
+function labelScore1(want, part) {
+  const a = canon(want), b = canon(part);
   if (!a || !b) return 0;
-  if (a === b) return 10;
-  const wa = lwords(want).map(stemW), wb = new Set(lwords(part).map(stemW));
+  if (a === b || a.replace(/ /g, '') === b.replace(/ /g, '')) return 10;   // "brain stem" = "brainstem"
+  const wa = a.split(' '), wbl = b.split(' '), wb = new Set(wbl);
+  for (const [x, y] of OPPOSITE) if ((wa.includes(x) && wb.has(y)) || (wa.includes(y) && wb.has(x))) return 0;
   const key = wa.filter(w => !GENERIC.has(w) && w.length > 2);
+  if (!key.length) return 0;
   const hits = key.filter(w => wb.has(w)).length;
-  if (!hits) return 0;                                    // only shared words like "left" or "right"
-  const sideA = wa.filter(w => GENERIC.has(w)), sideB = lwords(part).map(stemW).filter(w => GENERIC.has(w));
-  if (sideA.some(w => ['left', 'right'].includes(w)) && sideB.some(w => ['left', 'right'].includes(w)) && !sideA.some(w => sideB.includes(w))) return 0; // left vs right
-  if (hits < key.length && !wb.has(key.at(-1))) return 0;  // "pulmonary artery" is not "pulmonary valve": the kind of part must agree
-  return hits === key.length ? 6 + hits : 2 + hits;
+  if (hits < key.length) return 0;                         // every key word of the wanted name must be there
+  // Wanted words all present; extra key words in the part name make it a weaker (but valid) match.
+  const extra = wbl.filter(w => !GENERIC.has(w) && w.length > 2 && !key.includes(w)).length;
+  return extra === 0 ? 9 : extra === 1 ? 7 : 6;
+}
+export function labelScore(want, part) {
+  let best = labelScore1(want, part);
+  const a = canon(want);
+  for (const [x, y] of SYNONYMS) {
+    if (best >= 9) break;
+    if (a === canon(x)) best = Math.max(best, labelScore1(y, part));
+    else if (a === canon(y)) best = Math.max(best, labelScore1(x, part));
+  }
+  return best;
 }
 export function bestPart(want, parts) {
   let best = null, bs = 0;
   for (const p of parts || []) { const sc = labelScore(want, p.name); if (sc > bs) { bs = sc; best = p; } }
-  return bs >= 3 ? best : null;
+  return bs >= 6 ? best : null;
 }
 // How well a diagram suits a lesson: the share of the wanted parts it labels, plus how richly labelled it is.
 export function diagramFit(d, want = []) {
@@ -118,35 +161,49 @@ export function diagramFit(d, want = []) {
 // Finds, downloads and converts the best diagram for a topic. Several candidates are compared and the
 // one that labels the most of the parts the lesson explains wins (then the most richly labelled).
 // Diagrams whose lettering was turned into drawn shapes are avoided (they redraw as blotchy ink).
-export async function findDiagram(query, { fetchFn = fetch, headers = {}, exclude = [], maxTries = 9, timeLimit = 12000, want = [] } = {}) {
+// A diagram is only good enough when it labels a fair share of what the lesson explains (or, with no
+// list, is well labelled), in English, with no lettering drawn as shapes.
+export function goodEnough(fit, want = []) {
+  return want.length ? fit.matched >= 0.4 && fit.english >= 3 : fit.english >= 4;
+}
+
+// Finds, downloads and converts the best diagram for a topic. Candidates are tried ONE AT A TIME (Wikimedia
+// throttles quick bursts), and the one that labels the most of the lesson's parts wins. Returns null when
+// nothing is good enough: a lesson should get the fallback drawing rather than a poor or wrong picture.
+export async function findDiagram(query, { fetchFn = fetch, headers = {}, exclude = [], maxTries = 6, timeLimit = 12000, want = [] } = {}) {
   const deadline = Date.now() + timeLimit;
-  const cands = await searchCommons(query, { fetchFn, headers, exclude, deadline });
-  let best = null, bestScore = -1, busy = false, good = 0;
-  const pool = cands.slice(0, maxTries);
-  const tryOne = async c => {
+  let cands = await searchCommons(query, { fetchFn, headers, exclude, deadline });
+  // Over-specific topics ("leaf cross section") get a second, simpler search.
+  if (!cands.length) {
+    const simpler = relaxQuery(query);
+    if (simpler && simpler !== query) cands = await searchCommons(simpler, { fetchFn, headers, exclude, deadline });
+  }
+  let best = null, bestScore = -1, busy = false;
+  for (const c of cands.slice(0, maxTries)) {
+    if (Date.now() > deadline) { busy = true; break; }
     try {
       const r = await politeFetch(c.url, fetchFn, headers, deadline);
-      if (!r) { busy = true; return; }
-      if (!r.ok) return;
+      if (!r) { busy = true; continue; }
+      if (!r.ok) continue;
       const d = convertSvg(await r.text());
-      if (!d || d.strokes.length < 8 || d.stats.letterShapes) return;
+      if (!d || d.strokes.length < 8 || d.stats.letterShapes) continue;
       const fit = diagramFit(d, want);
-      if (fit.english >= 3) good++;
-      // Search order breaks ties, so an equally good file that ranked higher wins.
-      const score = fit.score + (fit.english >= 3 ? 3 : 0) - pool.indexOf(c) * 0.01;
-      if (score > bestScore) { bestScore = score; best = { ...d, fit, source: { title: c.title, page: c.page, license: c.license, licenseUrl: c.licenseUrl, author: c.author } }; }
-    } catch { /* try the next one */ }
-  };
-  // Three at a time, stopping once a diagram covers most of the lesson's parts and is well labelled.
-  for (let i = 0; i < pool.length; i += 3) {
-    if (Date.now() > deadline) { busy = true; break; }
-    await Promise.all(pool.slice(i, i + 3).map(tryOne));
-    if (best && ((want.length && best.fit.matched >= 0.75 && best.fit.english >= 5) || (!want.length && good >= 2))) break;
+      if (!goodEnough(fit, want)) continue;
+      const score = fit.score - cands.indexOf(c) * 0.01;   // search order breaks ties
+      if (score > bestScore) { bestScore = score; best = { ...d, source: { title: c.title, page: c.page, license: c.license, licenseUrl: c.licenseUrl, author: c.author } }; }
+      if (want.length ? fit.matched >= 0.75 && fit.english >= 5 : fit.english >= 6) break;  // good: stop downloading
+    } catch (e) { if (e instanceof BusyError) { if (best) break; throw e; } }
   }
-  if (best) delete best.fit;
-  // Throttled or out of time: say so, so callers retry later instead of remembering "nothing found".
-  if (!best && busy) throw new Error('Wikimedia Commons is busy');
+  if (!best && busy) throw new BusyError(Date.now() + 60000);
   return best;
+}
+
+// "leaf cross section" -> "leaf", "insect body parts" -> "insect", "earth's layers" -> "earth structure".
+const RELAX = { layers: 'structure', layer: 'structure', parts: '', part: '', body: '', 'cross': '', section: '', labelled: '', labeled: '', diagram: '', of: '', the: '', a: '', an: '', human: 'human' };
+export function relaxQuery(q) {
+  const ws = String(q).toLowerCase().replace(/'s\b/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  const out = ws.map(w => (w in RELAX ? RELAX[w] : w)).filter(Boolean);
+  return out.join(' ') || null;
 }
 
 // ---------------------------------------------------------------- tiny XML parser
@@ -314,6 +371,7 @@ export function convertSvg(svgText, { width = 1000 } = {}) {
   };
 
   const vb = (svg.attrs.viewBox || '').split(/[\s,]+/).map(Number);
+  const view = vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? [vb[0], vb[1], vb[0] + vb[2], vb[1] + vb[3]] : null;
   const diag = vb.length === 4 && vb[2] > 0 ? Math.hypot(vb[2], vb[3]) : 1500;
   const step = Math.max(0.5, diag / 900);
   const shapes = [], texts = [];
@@ -337,6 +395,7 @@ export function convertSvg(svgText, { width = 1000 } = {}) {
   const walk = (n, m, st, depth = 0) => {
     if (depth > 40 || SKIP.has(n.tag)) return;
     const s = styleOf(n, st);
+    if (st.__clip) s.__clip = st.__clip;
     if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) === 0) return;
     const mm = n.attrs.transform ? mul(m, parseTransform(n.attrs.transform)) : m;
     if (n.tag === 'text') {
@@ -359,14 +418,26 @@ export function convertSvg(svgText, { width = 1000 } = {}) {
     }
     if (n.tag === 'use') {
       const ref = ids.get((n.attrs['xlink:href'] || n.attrs.href || '').slice(1));
-      if (ref) walk({ ...ref, attrs: { ...ref.attrs, id: undefined } }, mul(mm, [1, 0, 0, 1, parseFloat(n.attrs.x) || 0, parseFloat(n.attrs.y) || 0]), s, depth + 1);
+      // A <symbol> is a reusable drawing (e.g. the trees in a water cycle): draw it like a group.
+      if (ref) walk({ ...ref, tag: ref.tag === 'symbol' ? 'g' : ref.tag, attrs: { ...ref.attrs, id: undefined } }, mul(mm, [1, 0, 0, 1, parseFloat(n.attrs.x) || 0, parseFloat(n.attrs.y) || 0]), s, depth + 1);
       return;
+    }
+    // clip-path: only what lies inside the clip area is drawn (e.g. the chest of a whole-body figure).
+    const clipRef = /url\(#([^)]+)\)/.exec(n.attrs['clip-path'] || (n.attrs.style || '').match(/clip-path:\s*([^;]+)/)?.[1] || '')?.[1];
+    if (clipRef && ids.get(clipRef)) {
+      const cp = ids.get(clipRef);
+      const geo = (cp.kids || []).flatMap(k => ['path', 'rect', 'circle', 'ellipse', 'polygon'].includes(k.tag) ? geometry(k, k.attrs.transform ? mul(mm, parseTransform(k.attrs.transform)) : mm) : []);
+      if (geo.length) { const b = bbox(geo.flatMap(g => g.pts)); s.__clip = s.__clip ? [Math.max(s.__clip[0], b[0]), Math.max(s.__clip[1], b[1]), Math.min(s.__clip[2], b[2]), Math.min(s.__clip[3], b[3])] : b; }
     }
     if (['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'].includes(n.tag)) {
       const fillLum = parseFloat(s['fill-opacity']) === 0 ? null : luminance(s.fill ?? '#000', grads);
       const strokeOn = s.stroke && s.stroke !== 'none';
       const sw = (parseFloat(s['stroke-width']) || 1) * scaleOf(mm);
-      for (const g of geometry(n, mm)) shapes.push({ ...g, fill: ['line', 'polyline'].includes(n.tag) || (n.tag === 'path' && !g.closed) ? null : fillLum, stroke: strokeOn, sw });
+      for (const g of geometry(n, mm)) {
+        const b = bbox(g.pts), c = s.__clip || view;
+        if (c && (b[2] < c[0] || b[0] > c[2] || b[3] < c[1] || b[1] > c[3])) continue;  // outside the clip area or the page
+        shapes.push({ ...g, fill: ['line', 'polyline'].includes(n.tag) || (n.tag === 'path' && !g.closed) ? null : fillLum, stroke: strokeOn, sw });
+      }
       return;
     }
     for (const k of n.kids || []) walk(k, mm, s, depth + 1);
@@ -374,43 +445,95 @@ export function convertSvg(svgText, { width = 1000 } = {}) {
   walk(svg, [1, 0, 0, 1, 0, 0], { fill: '#000' });
   if (!shapes.length) return null;
 
-  // Labels: a text box plus a thin open line touching it is a label with a pointer.
+  // Labels split over two lines ("Small" / "intestine") become one label.
+  texts.sort((a, b) => a.y - b.y);
+  for (let i = 0; i < texts.length; i++) {
+    const a = texts[i]; if (!a || a.merged) continue;
+    for (let j = i + 1; j < texts.length; j++) {
+      const b = texts[j]; if (!b || b.merged) continue;
+      const dy = b.y - a.y;
+      if (dy > Math.max(a.size, b.size) * 1.6) break;
+      const sameCol = Math.abs(a.x - b.x) < a.size * 1.2 || Math.abs((a.x + a.w / 2) - (b.x + b.w / 2)) < a.size * 1.2 || Math.abs((a.x + a.w) - (b.x + b.w)) < a.size * 1.2;
+      if (dy > 0 && sameCol && Math.abs(a.size - b.size) < a.size * 0.25 && a.text.length + b.text.length < 34 && !/[.:;]$/.test(a.text) && /^[a-z(]/.test(b.text)) { // only a lower-case continuation
+        a.text = `${a.text} ${b.text}`; a.w = Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x); a.x = Math.min(a.x, b.x); a.y2 = b.y; b.merged = true; break;
+      }
+    }
+  }
+  // Labels: a text box plus a thin open line touching it is a label with a pointer. Bigger group headings
+  // ("Stamen") are kept too; titles and long sentences are not.
   const medianText = texts.length ? texts.map(t => t.size).sort((a, b) => a - b)[Math.floor(texts.length / 2)] : 12;
-  const labels = texts.filter(t => t.size <= medianText * 1.6 && t.text.length <= 48 && /[a-z]/i.test(t.text));
-  const near = (x, y, t, pad) => x >= t.x - pad && x <= t.x + t.w + pad && y >= t.y - t.size - pad && y <= t.y + pad * 0.6;
+  const labels = texts.filter(t => !t.merged && t.size <= medianText * 2.2 && t.text.length <= 40 && /[a-z]/i.test(t.text) && !/^[a-z]$/i.test(t.text.trim()));
+  const near = (x, y, t, pad) => x >= t.x - pad && x <= t.x + t.w + pad && y >= t.y - t.size - pad && y <= (t.y2 || t.y) + pad * 0.6;
+  const distToBox = (x, y, t) => Math.hypot(Math.max(t.x - x, 0, x - t.x - t.w), Math.max(t.y - t.size - y, 0, y - (t.y2 || t.y)));
   let gx0 = Infinity, gy0 = Infinity, gx1 = -Infinity, gy1 = -Infinity;
   for (const sh of shapes) { const b = bbox(sh.pts); sh.bb = b; gx0 = Math.min(gx0, b[0]); gy0 = Math.min(gy0, b[1]); gx1 = Math.max(gx1, b[2]); gy1 = Math.max(gy1, b[3]); }
-  const maxLeader = Math.hypot(gx1 - gx0, gy1 - gy0) * 0.45;
-  const parts = [];
-  for (const t of labels) {
+  const maxLeader = Math.hypot(gx1 - gx0, gy1 - gy0) * 0.45, total = (gx1 - gx0) * (gy1 - gy0);
+  // Every possible (label, pointer) pairing, closest first, so each label gets its nearest pointer.
+  const pairs = [];
+  labels.forEach((t, ti) => {
     const pad = Math.max(t.size * 0.9, 4);
-    let best = null;
     for (const sh of shapes) {
-      if (sh.leader || (sh.fill != null && sh.closed) || sh.closed) continue;
+      if (sh.closed) continue;
       if (Math.hypot(sh.bb[2] - sh.bb[0], sh.bb[3] - sh.bb[1]) > maxLeader) continue; // pointers are short lines
       const n = sh.pts.length;
-      const ends = [[sh.pts[0], sh.pts[1], sh.pts[n - 2], sh.pts[n - 1]], [sh.pts[n - 2], sh.pts[n - 1], sh.pts[0], sh.pts[1]]];
-      for (const [ax, ay, bx, by] of ends) if (near(ax, ay, t, pad) && Math.hypot(bx - ax, by - ay) > t.size * 0.8) { best = { sh, x: bx, y: by }; break; }
-      if (best) break;
+      for (const [ax, ay, bx, by] of [[sh.pts[0], sh.pts[1], sh.pts[n - 2], sh.pts[n - 1]], [sh.pts[n - 2], sh.pts[n - 1], sh.pts[0], sh.pts[1]]]) {
+        if (!near(ax, ay, t, pad) || Math.hypot(bx - ax, by - ay) < t.size * 0.8) continue;
+        // The far end must be further from the label than the near end (not a line running along it).
+        if (distToBox(bx, by, t) < distToBox(ax, ay, t) + t.size * 0.5) continue;
+        pairs.push({ ti, sh, x: bx, y: by, d: distToBox(ax, ay, t) });
+      }
     }
-    if (best) { best.sh.leader = true; parts.push({ name: t.text, x: best.x, y: best.y }); }
-    else parts.push({ name: t.text, x: t.x + t.w / 2, y: t.y - t.size * 0.35, direct: true });
+  });
+  pairs.sort((a, b) => a.d - b.d);
+  const gotLeader = new Map();
+  for (const pr of pairs) if (!gotLeader.has(pr.ti) && !pr.sh.leader) { pr.sh.leader = true; gotLeader.set(pr.ti, pr); }
+  // Short open lines still touching a label are leftover pointers: don't draw them.
+  for (const sh of shapes) if (!sh.closed && !sh.leader && Math.hypot(sh.bb[2] - sh.bb[0], sh.bb[3] - sh.bb[1]) < maxLeader * 0.6) {
+    const n = sh.pts.length;
+    if (labels.some(t => near(sh.pts[0], sh.pts[1], t, t.size * 0.6) || near(sh.pts[n - 2], sh.pts[n - 1], t, t.size * 0.6))) sh.leader = true;
   }
-  // A label without a pointer marks its part by sitting on it or next to it. Written inside a shape
-  // (e.g. "Left ventricle" in the chamber) it points at that spot; written in empty space beside a
-  // part, it points at the nearest line of the drawing instead of at blank paper.
+  // A label without a pointer marks its part by sitting on it. It counts only when it sits inside a real
+  // part, not inside the page background, its own label box or a big frame; otherwise it moves onto a
+  // nearby line of the drawing, and if there is none close by it is dropped rather than guessed.
   const inside = (x, y, pts) => { let c = false; for (let i = 0, j = pts.length - 2; i < pts.length; j = i, i += 2) { const xi = pts[i], yi = pts[i + 1], xj = pts[j], yj = pts[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi) c = !c; } return c; };
   const solid = shapes.filter(sh => !sh.leader && sh.pts.length >= 6);
-  for (const pt of parts) {
-    if (!pt.direct) continue;
-    if (solid.some(sh => sh.closed && sh.bb[0] <= pt.x && pt.x <= sh.bb[2] && sh.bb[1] <= pt.y && pt.y <= sh.bb[3] && inside(pt.x, pt.y, sh.pts))) continue;
-    let bd = Infinity, bx = pt.x, by = pt.y;
+  const parts = [];
+  labels.forEach((t, ti) => {
+    const pr = gotLeader.get(ti);
+    if (pr) { parts.push({ name: t.text, x: pr.x, y: pr.y }); return; }
+    const x = t.x + t.w / 2, y = (t.y2 || t.y) - t.size * 0.35, tArea = t.w * t.size * ((t.y2 ? 2 : 1));
+    const realPart = solid.some(sh => {
+      if (!sh.closed || !(sh.bb[0] <= x && x <= sh.bb[2] && sh.bb[1] <= y && y <= sh.bb[3])) return false;
+      const area = (sh.bb[2] - sh.bb[0]) * (sh.bb[3] - sh.bb[1]);
+      if (area > total * 0.3) return false;            // page background or a big frame
+      if (area < tArea * 6) return false;               // the label's own box or bubble
+      if (sh.fill != null && sh.fill > 0.93 && !sh.stroke) return false; // invisible white panel
+      return inside(x, y, sh.pts);
+    });
+    if (realPart) { parts.push({ name: t.text, x, y, direct: true }); return; }
+    let bd = Infinity, bx = x, by = y;
     for (const sh of solid) {
-      if (sh.bb[0] - bd > pt.x || sh.bb[2] + bd < pt.x || sh.bb[1] - bd > pt.y || sh.bb[3] + bd < pt.y) continue;
-      for (let i = 0; i < sh.pts.length; i += 2) { const d = Math.hypot(sh.pts[i] - pt.x, sh.pts[i + 1] - pt.y); if (d < bd) { bd = d; bx = sh.pts[i]; by = sh.pts[i + 1]; } }
+      const area = (sh.bb[2] - sh.bb[0]) * (sh.bb[3] - sh.bb[1]);
+      if (sh.closed && (area > total * 0.3 || area < tArea * 6)) continue; // not the background or a label box
+      if (sh.bb[0] - bd > x || sh.bb[2] + bd < x || sh.bb[1] - bd > y || sh.bb[3] + bd < y) continue;
+      for (let i = 0; i < sh.pts.length; i += 2) { const d = Math.hypot(sh.pts[i] - x, sh.pts[i + 1] - y); if (d < bd) { bd = d; bx = sh.pts[i]; by = sh.pts[i + 1]; } }
     }
-    if (bd < maxLeader * 0.5) { pt.x = bx; pt.y = by; pt.snapped = true; }
-  }
+    if (bd < t.size * 2.5) parts.push({ name: t.text, x: bx, y: by, direct: true, snapped: true });
+  });
+
+  // Final rule for every label: its point must be on or right next to the drawing, or inside a part
+  // that has something in it. Points in blank paper, empty answer boxes or empty bubbles are dropped.
+  const diag2 = Math.hypot(gx1 - gx0, gy1 - gy0), nearR = diag2 * 0.018;
+  const inkPts = [];
+  for (const sh of solid) for (let i = 0; i < sh.pts.length; i += 4) inkPts.push(sh.pts[i], sh.pts[i + 1]);
+  const nearInk = (x, y) => { for (let i = 0; i < inkPts.length; i += 2) if (Math.abs(inkPts[i] - x) < nearR && Math.abs(inkPts[i + 1] - y) < nearR) return true; return false; };
+  const centers = solid.map(sh => [(sh.bb[0] + sh.bb[2]) / 2, (sh.bb[1] + sh.bb[3]) / 2]);
+  const hasContent = sh => centers.some(([cx, cy], j) => solid[j] !== sh && cx > sh.bb[0] && cx < sh.bb[2] && cy > sh.bb[1] && cy < sh.bb[3]
+    && (solid[j].bb[2] - solid[j].bb[0]) < (sh.bb[2] - sh.bb[0]) * 0.9);
+  const inFilledPart = (x, y) => solid.some(sh => sh.closed && sh.bb[0] <= x && x <= sh.bb[2] && sh.bb[1] <= y && y <= sh.bb[3]
+    && (sh.bb[2] - sh.bb[0]) * (sh.bb[3] - sh.bb[1]) < total * 0.3 && inside(x, y, sh.pts)
+    && (hasContent(sh) || (sh.fill != null && sh.fill < 0.9)));   // an empty white box is not a part
+  for (let i = parts.length - 1; i >= 0; i--) if (!nearInk(parts[i].x, parts[i].y) && !inFilledPart(parts[i].x, parts[i].y)) parts.splice(i, 1);
 
   // Drawn shapes (without the old labels' pointers), cropped to their bounds.
   const drawn = shapes.filter(s => !s.leader);
@@ -418,7 +541,7 @@ export function convertSvg(svgText, { width = 1000 } = {}) {
   for (const s of drawn) { const b = bbox(s.pts); s.b = b; bx0 = Math.min(bx0, b[0]); by0 = Math.min(by0, b[1]); bx1 = Math.max(bx1, b[2]); by1 = Math.max(by1, b[3]); }
   const fullArea = (bx1 - bx0) * (by1 - by0);
   // drop a page-sized light background
-  const content = drawn.filter(s => !(s.closed && s.fill != null && s.fill > 0.85 && (s.b[2] - s.b[0]) * (s.b[3] - s.b[1]) > fullArea * 0.85));
+  const content = drawn.filter(s => !(s.closed && s.fill != null && s.fill > 0.6 && (s.b[2] - s.b[0]) * (s.b[3] - s.b[1]) > fullArea * 0.85));
   if (content.length !== drawn.length) {
     bx0 = by0 = Infinity; bx1 = by1 = -Infinity;
     for (const s of content) { bx0 = Math.min(bx0, s.b[0]); by0 = Math.min(by0, s.b[1]); bx1 = Math.max(bx1, s.b[2]); by1 = Math.max(by1, s.b[3]); }
@@ -461,6 +584,6 @@ export function convertSvg(svgText, { width = 1000 } = {}) {
     v: 1, w: width, h: H, strokes, hatch,
     parts: parts.map(p => ({ name: p.name, x: Math.round((p.x - bx0) * k), y: Math.round((p.y - by0) * k), ...(p.direct ? { direct: true } : {}) }))
       .filter(p => p.x > -50 && p.y > -50 && p.x < width + 50 && p.y < H + 50),
-    stats: { shapes: items.length, strokes: strokes.length, points: ptsCount / 2, hatch: hatch.length, labels: parts.length, tiny, letterShapes: tiny > 120 && parts.length < 3 },
+    stats: { shapes: items.length, strokes: strokes.length, points: ptsCount / 2, hatch: hatch.length, labels: parts.length, tiny, letterShapes: (tiny > 120 && parts.length < 3) || (tiny > 60 && tiny > items.length * 0.35 && parts.length < 3 && texts.length < 3) },
   };
 }

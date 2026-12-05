@@ -9,10 +9,11 @@ export const POST = handle(async request => {
   const { profile } = await currentUser(request);
   // Answers use up the daily allowance. Helper requests (a backup diagram, tidying memories) are
   // metered but don't, within their own cap, so a learner never loses answers to background work.
-  const kind = request.headers.get('x-inkwell-kind') === 'helper' ? 'helper' : 'answer';
+  const asked = request.headers.get('x-inkwell-kind');
+  const kind = asked === 'helper' || asked === 'check' ? asked : 'answer';
   const [quota, used] = await Promise.all([quotaFor(profile), usedToday(profile.id, kind)]);
   if (kind === 'answer' && used >= quota) throw new HttpError(429, `You've used all ${quota} answer${quota === 1 ? '' : 's'} for today. Come back tomorrow for more!`);
-  if (kind === 'helper' && used >= quota + 5) throw new HttpError(429, 'Too many requests today. Please try again tomorrow.');
+  if (kind !== 'answer' && used >= quota + 5) throw new HttpError(429, 'Too many requests today. Please try again tomorrow.');
 
   const body = await readJSON(request);
   if (!Array.isArray(body.messages) || !body.messages.length) throw new HttpError(400, 'No messages.');
@@ -23,6 +24,7 @@ export const POST = handle(async request => {
     if (hasImage) throw new HttpError(400, 'Helper requests cannot include images.');
     body.max_tokens = Math.min(+body.max_tokens || 2500, 2500);
   }
+  if (kind === 'check') body.max_tokens = Math.min(+body.max_tokens || 900, 900); // a diagram check: short list of verdicts
 
   const providers = await db('providers?active=eq.true&order=priority.asc,created_at.asc&select=*');
   const candidates = providers.filter(p => !hasImage || p.vision);

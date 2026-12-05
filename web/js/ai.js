@@ -4,10 +4,11 @@
 import { PAGE_W, PAGE_H, MARGIN_X, makeStroke, templateGrid } from './ink.js';
 import { learnerContext, memories, profile } from './profile.js';
 import { loadHand } from './handwriting.js';
-import { layoutDiagram, roughLine, roughPoly, roughRect, roughEllipse, roughStar } from './diagram.js';
+import { layoutDiagram, roughLine, roughPoly, roughRect, roughEllipse, roughStar, candidateLabels } from './diagram.js';
 import { settings, rand } from './util.js';
 import { learnlog } from './learnlog.js';
 import { streamText, PartParser, explainFetchError, SYSTEM_PROMPT } from './providers.js';
+import { checkDiagram } from './verify.js';
 
 const RIGHT = PAGE_W - 96;
 const BOTTOM = PAGE_H - 84;
@@ -145,7 +146,21 @@ export class MagicWriter {
       this.app.aiStatus('Finding a diagram');
       await Promise.all(reals.map(async p => {
         try { p._real = await this.app.realDiagram(String(p.search || p.topic || p.query || s.question || ''), (p.labels || []).map(String).slice(0, 8)); } catch { p._real = null; }
-        if (!p._real) p.kind = 'none';
+        if (!p._real) { p.kind = 'none'; return; }
+        // The AI check: once per diagram (verdicts are saved and shared), before any child sees it.
+        const r = p._real, want = (p.labels || []).map(String);
+        const pending = candidateLabels(r, want).filter(l => !(r.verified && l.part in r.verified));
+        if (!pending.length || !provider?.vision) return;
+        this.app.aiStatus('Checking the diagram');
+        try {
+          const ctrl = new AbortController(), stop = () => ctrl.abort(), timer = setTimeout(stop, 25000);
+          s.ctrl.signal.addEventListener('abort', stop);
+          const res = await checkDiagram(provider, r, { topic: String(p.search || p.topic || s.question || ''), want, signal: ctrl.signal });
+          clearTimeout(timer); s.ctrl.signal.removeEventListener('abort', stop);
+          if (!res.topicOk) { p._real = null; p.kind = 'none'; this.app.reportDiagram?.(String(p.search || p.topic || ''), r, { topicOk: false }); return; }
+          r.verified = { ...(r.verified || {}), ...res.verdicts };
+          this.app.reportDiagram?.(String(p.search || p.topic || ''), r, { verdicts: res.verdicts });
+        } catch { /* no check possible: only labels with real pointer lines are shown */ }
       }));
       if (this.session !== s) return;
     }

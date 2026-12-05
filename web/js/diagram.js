@@ -414,17 +414,27 @@ function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
 // ---------------------------------------------------------------- real textbook diagram (from Wikimedia Commons)
 
 // part._real holds the converted drawing; part.labels names the parts the lesson explains.
+// The labels a real diagram shows: the lesson's parts in its own words, then the diagram's own labels,
+// up to 8. Labels the AI check rejected are never shown; when a diagram has been checked, only confirmed
+// labels are shown; unchecked diagrams show only labels with a real pointer line (the reliable kind).
+export function realLabels(r, wantLabels = []) {
+  const want = wantLabels.map(str).filter(Boolean).slice(0, 8);
+  const v = r.verified || null, ok = p => v ? v[p.name] === true : !p.direct;
+  const seen = new Set(), key = l => `${Math.round(l.x)},${Math.round(l.y)}`;
+  const add = (text, p, out) => { if (p && ok(p) && !seen.has(key(p)) && out.length < 8) { seen.add(key(p)); out.push({ text, x: p.x, y: p.y, part: p.name }); } };
+  const labels = [];
+  for (const w of want) add(w, bestPart(w, (r.parts || []).filter(ok)), labels);
+  const usedNames = new Set(labels.map(l => l.text.toLowerCase()));
+  for (const p of r.parts || []) if (labels.length < 8 && !usedNames.has(p.name.toLowerCase()) && /^[a-z][a-z ()'-]+$/i.test(p.name)) add(p.name.replace(/\b\w/g, c => c.toUpperCase()).replace(/\b(Of|And|The)\b/g, m => m.toLowerCase()), p, labels);
+  return labels;
+}
+// Candidate labels to put through the AI check (before any verdicts): pointer and pointerless alike.
+export function candidateLabels(r, wantLabels = []) { return realLabels({ ...r, verified: Object.fromEntries((r.parts || []).map(p => [p.name, true])) }, wantLabels); }
+
 function real(hand, d, availW) {
   const r = d._real;
   if (!r?.strokes?.length) return null;
-  const want = (d.labels || []).map(str).filter(Boolean).slice(0, 8);
-  const seen = new Set(), key = l => `${Math.round(l.x)},${Math.round(l.y)}`;
-  const add = (text, p, out) => { if (p && !seen.has(key(p)) && out.length < 8) { seen.add(key(p)); out.push({ text, x: p.x, y: p.y }); } };
-  let labels = [];
-  for (const w of want) add(w, bestPart(w, r.parts), labels);          // the parts the lesson explains, in its words
-  const usedNames = new Set(labels.map(l => l.text.toLowerCase()));
-  // Then the diagram's own labels, so the figure is fully annotated like a textbook plate.
-  for (const p of r.parts || []) if (labels.length < 8 && !usedNames.has(p.name.toLowerCase()) && /^[a-z][a-z ()'-]+$/i.test(p.name)) add(p.name.replace(/\b\w/g, c => c.toUpperCase()).replace(/\b(Of|And|The)\b/g, m => m.toLowerCase()), p, labels);
+  const labels = realLabels(r, d.labels || []);
   const labelW = labels.length ? Math.round(Math.max(110, Math.min(200, availW * 0.19))) : 0;
   let drawW = Math.min(availW - (labels.length ? labelW * 2 + 60 : 0), 720), k = drawW / r.w;
   if (r.h * k > 760) { k = 760 / r.h; drawW = r.w * k; }

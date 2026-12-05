@@ -358,6 +358,17 @@ app.realDiagram = async (query, want = []) => {
   return d;
 };
 
+// Diagram check results are kept with the diagram so it is checked only once.
+app.reportDiagram = async (query, r, { verdicts, topicOk }) => {
+  const key = query.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  realCache.delete(key);
+  if (account.hosted) {
+    fetch('/api/diagram', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ q: query, verdicts: verdicts || {}, topicOk: topicOk !== false, source: r.source?.title || '' }) }).catch(() => {});
+  } else if (topicOk === false) store.putDiagram(key, null).catch(() => {});
+  else store.putDiagram(key, r).catch(() => {});
+};
+
 // Used by the magic writer when an answer runs past the bottom of the page.
 app.addPageAfterCurrent = async fromPage => {
   const idx = app.nb.pageIds.indexOf(fromPage.id);
