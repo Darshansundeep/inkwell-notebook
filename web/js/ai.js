@@ -255,8 +255,15 @@ export class MagicWriter {
     const drawPart = parts.find(p => String(p.type || '').toLowerCase() === 'draw');
     if (drawPart) s.drawAfter = String(drawPart.subject || drawPart.text || '');
     if (factCheck) {
-      const res = await Promise.race([factCheck, new Promise(r => setTimeout(() => r(null), 5000))]);
+      let late = false;
+      const res = await Promise.race([factCheck, new Promise(r => setTimeout(() => { late = true; r(null); }, 5000))]);
       if (this.session !== s) return;
+      // A check that finishes after writing has started still reaches the learner, as a correction card.
+      if (late) factCheck.then(r => {
+        const f = r?.fixes?.filter(x => parts.some(p => String(p.text || p.title || '').includes(x.find)));
+        if (r?.unsafe) this.app.showCorrection?.("Let's leave that topic for a parent or teacher to talk about with you.");
+        else if (f?.length) this.app.showCorrection?.(f.map(x => `"${x.find}" should be "${x.replace}"${x.why ? ` (${x.why})` : ''}.`).join(' '));
+      });
       if (res?.fixes?.length) this.applyFixes(parts, res.fixes);
       if (res?.unsafe) {
         parts.length = 0;

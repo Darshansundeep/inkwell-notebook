@@ -425,6 +425,12 @@ app.showHintCard = (text, n) => {
   $('#hint-card').classList.remove('hidden');
   app.narrate('Hint. ' + text);
 };
+app.showCorrection = text => {
+  $('#hint-card-n').textContent = 'Correction';
+  $('#hint-card-text').textContent = text;
+  $('#hint-card').classList.remove('hidden');
+  app.narrate('A correction. ' + text);
+};
 $('#hint-card-x').onclick = () => $('#hint-card').classList.add('hidden');
 
 function renderPagesPanel() {

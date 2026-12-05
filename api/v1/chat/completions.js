@@ -34,7 +34,16 @@ export const POST = handle(async request => {
 
   const role = kind === 'answer' ? (hasImage ? 'vision' : 'lesson') : kind === 'review' ? 'helper' : kind;   // lesson | vision | helper | check
   const needsVision = hasImage || kind === 'check';
-  const candidates = await routeModels(role, needsVision);
+  let candidates = await routeModels(role, needsVision);
+  // A fact check is done by a different model from the one that wrote the lesson, when there is one.
+  if (kind === 'review' && candidates.length) {
+    const [last] = await db(`usage?user_id=eq.${q(profile.id)}&kind=eq.answer&provider_id=not.is.null&select=provider_id&order=at.desc&limit=1`).catch(() => []);
+    if (last) {
+      let others = candidates.filter(p => p.id !== last.provider_id);
+      if (!others.length) others = (await routeModels('lesson', false)).filter(p => p.id !== last.provider_id);
+      candidates = [...others, ...candidates.filter(p => p.id === last.provider_id)];
+    }
+  }
   if (!candidates.length) throw new HttpError(503, needsVision ? 'No model that can read handwriting is switched on yet. Please tell the Inkwell admin.' : 'No AI model is set up yet. Please tell the Inkwell admin.');
 
   // Try models in routing order. A model that is rate limited rests; one that is slow to start is skipped
