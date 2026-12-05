@@ -137,7 +137,7 @@ export class MagicWriter {
     if (reals.length) {
       this.app.aiStatus('Finding a diagram');
       await Promise.all(reals.map(async p => {
-        try { p._real = await this.app.realDiagram(String(p.search || p.topic || p.query || s.question || '')); } catch { p._real = null; }
+        try { p._real = await this.app.realDiagram(String(p.search || p.topic || p.query || s.question || ''), (p.labels || []).map(String).slice(0, 8)); } catch { p._real = null; }
         if (!p._real) p.kind = 'none';
       }));
       if (this.session !== s) return;
@@ -540,6 +540,10 @@ Read their writing in that context and decide:
     const text = String(part.text || part.question || '').trim();
     if (!text) return;
     const color = this.ink(s, 'purple');
+    // The question needs room under it for the learner's answer. If it won't fit, the plan is redone
+    // smaller (one-page answers) or the question moves to a fresh page (phones, long answers).
+    const answerRoom = s.g.step * 5;
+    if (s.y + s.g.step * 3.2 + answerRoom > BOTTOM) { if (s.planning) s.overflow = true; else this.newPage(s); }
     s.y = snap(s, s.y + s.g.step * 0.3);
     const top = s.y - s.g.step * 0.95;
     s.queue.push({ type: 'say', text: 'Your turn. ' + text });
@@ -547,7 +551,22 @@ Read their writing in that context and decide:
     const w = Math.max(...lines.map(l => l.w)) + 46 * s.k;
     this.enqueue(s, roughRect(MARGIN_X - 8, top, Math.min(w, RIGHT - MARGIN_X + 16), s.y - s.g.step * 0.55 - top), { color, size: 2.6, mul: 1.6 });
     this.layoutText(s, 'Write your answer below, then tap Check answer.', { xh: s.g.xh * 0.75, color: this.ink(s, 'grey'), size: 2 });
-    s.y += s.g.step * 1.5; // room to answer
+    // A light dashed answer area, so it is obvious where to write.
+    const ax = MARGIN_X - 8, ay = s.y - s.g.step * 0.55, aw = RIGHT - MARGIN_X + 16, ah = Math.min(answerRoom - s.g.step * 0.4, BOTTOM - ay - 4);
+    if (ah > s.g.step * 1.5) {
+      const light = s.board ? 'rgba(244,241,230,.35)' : '#d3ccbf', dash = 14 * s.k, gap = 10 * s.k;
+      const edge = (x0, y0, x1, y1) => {
+        const len = Math.hypot(x1 - x0, y1 - y0);
+        for (let d = 0; d < len; d += dash + gap) {
+          const t0 = d / len, t1 = Math.min(1, (d + dash) / len);
+          this.enqueue(s, [x0 + (x1 - x0) * t0, y0 + (y1 - y0) * t0, x0 + (x1 - x0) * t1, y0 + (y1 - y0) * t1], { color: light, size: 1.6, mul: 8 });
+        }
+      };
+      edge(ax, ay, ax + aw, ay); edge(ax + aw, ay, ax + aw, ay + ah); edge(ax + aw, ay + ah, ax, ay + ah); edge(ax, ay + ah, ax, ay);
+      const sc = s.hand.scale(s.g.xh * 0.55);
+      for (const st of s.hand.line('Your answer', ax + 14 * s.k, ay + s.g.xh * 0.9, sc)) this.enqueue(s, st, { color: light, size: 1.6, mul: 3 });
+    }
+    s.y += answerRoom; // room to answer
     this.pause(s, 500);
   }
 

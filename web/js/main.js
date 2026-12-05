@@ -342,17 +342,17 @@ app.offerChoice = options => {
 // Real textbook diagrams: from the Inkwell server (shared cache) when hosted, otherwise straight from
 // Wikimedia Commons, converted on this device and cached here.
 const realCache = new Map();
-app.realDiagram = async query => {
+app.realDiagram = async (query, want = []) => {
   const key = query.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   if (!key) return null;
   if (realCache.has(key)) return realCache.get(key);
   let d = null;
   if (account.hosted) {
-    const r = await fetch(`/api/diagram?q=${encodeURIComponent(query)}`, { headers: { authorization: `Bearer ${await account.token()}` }, cache: 'no-store' });
+    const r = await fetch(`/api/diagram?q=${encodeURIComponent(query)}&labels=${encodeURIComponent(want.join('|'))}`, { headers: { authorization: `Bearer ${await account.token()}` }, cache: 'no-store' });
     d = r.ok ? (await r.json()).diagram : null;
   } else {
     d = await store.getDiagram(key).catch(() => null);
-    if (!d) { d = await findDiagram(query).catch(() => null); if (d) store.putDiagram(key, d).catch(() => {}); }
+    if (!d) { d = await findDiagram(query, { want }).catch(() => null); if (d) store.putDiagram(key, d).catch(() => {}); }
   }
   realCache.set(key, d);
   return d;

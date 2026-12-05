@@ -1,7 +1,7 @@
 // GET /api/diagram?q=human heart  — a real textbook diagram for a topic, as Inkwell ink.
 // Looks in the shared cache first; otherwise finds one on Wikimedia Commons, converts it and saves it.
 import { handle, json, currentUser, db, rpc, HttpError, q } from './_lib.js';
-import { findDiagram, convertSvg } from '../web/js/realdiagram.js';
+import { findDiagram, convertSvg, diagramFit } from '../web/js/realdiagram.js';
 
 const UA = { 'user-agent': process.env.DIAGRAM_USER_AGENT || 'InkwellDiagramClient/1.0' };
 const RETRY_NONE_AFTER = 7 * 864e5; // try again a week after finding nothing
@@ -9,7 +9,7 @@ const RETRY_NONE_AFTER = 7 * 864e5; // try again a week after finding nothing
 export const topicKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(w => !['the', 'a', 'an', 'of', 'diagram'].includes(w)).join('-').slice(0, 80);
 
 export async function saveDiagram(key, query, d, status = 'auto', excluded) {
-  const data = { w: d.w, h: d.h, strokes: d.strokes, hatch: d.hatch, parts: d.parts };
+  const data = { w: d.w, h: d.h, strokes: d.strokes, hatch: d.hatch, parts: d.parts, ...(d.checkedAt ? { checkedAt: d.checkedAt } : {}) };
   const row = {
     key, query, status, data, size_bytes: JSON.stringify(data).length, updated_at: new Date().toISOString(),
     source_title: d.source?.title || null, source_page: d.source?.page || null, license: d.source?.license || null,
@@ -41,13 +41,30 @@ export const GET = handle(async request => {
   const key = topicKey(query);
   if (!key) throw new HttpError(400, 'Missing topic.');
 
+  const want = (new URL(request.url).searchParams.get('labels') || '').split('|').map(s => s.trim()).filter(Boolean).slice(0, 8);
   const [row] = await db(`diagrams?key=eq.${q(key)}&select=*`);
   if (row?.status === 'blocked') return json({ diagram: null });
-  if (row?.data && row.status !== 'none') { rpc('diagram_used', { p_key: key }).catch(() => {}); return json({ diagram: publicDiagram(row) }); }
+  if (row?.data && row.status !== 'none') {
+    // A saved diagram that labels few of the parts lessons explain gets one more search (at most weekly);
+    // a better-labelled one replaces it. Pinned diagrams are the admin's choice and are kept.
+    const fit = diagramFit(row.data, want), checked = +row.data.checkedAt || 0;
+    if (row.status === 'auto' && want.length >= 3 && (fit.matched < 0.5 || fit.english < 5) && Date.now() - checked > RETRY_NONE_AFTER) {
+      const better = await findDiagram(query, { headers: UA, exclude: row.excluded || [], timeLimit: 9000, want }).catch(() => null);
+      const bf = better && diagramFit(better, want);
+      if (better && bf.score > fit.score + 1) {
+        const saved = await saveDiagram(key, query, { ...better, checkedAt: Date.now() }, 'auto', row.excluded);
+        rpc('diagram_used', { p_key: key }).catch(() => {});
+        return json({ diagram: publicDiagram(saved) });
+      }
+      await db(`diagrams?key=eq.${q(key)}`, { method: 'PATCH', body: { data: { ...row.data, checkedAt: Date.now() } } }).catch(() => {});
+    }
+    rpc('diagram_used', { p_key: key }).catch(() => {});
+    return json({ diagram: publicDiagram(row) });
+  }
   if (row?.status === 'none' && Date.now() - new Date(row.updated_at).getTime() < RETRY_NONE_AFTER) return json({ diagram: null });
 
   let timedOut = false;
-  const d = await findDiagram(query, { headers: UA, exclude: row?.excluded || [], timeLimit: 12000 }).catch(e => { timedOut = true; return null; });
+  const d = await findDiagram(query, { headers: UA, exclude: row?.excluded || [], timeLimit: 12000, want }).catch(e => { timedOut = true; return null; });
   if (!d) {
     // Remember "nothing found" only when Commons actually answered; a slow or busy moment is retried next time.
     if (!timedOut) await db('diagrams', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, query, status: 'none', updated_at: new Date().toISOString() } });

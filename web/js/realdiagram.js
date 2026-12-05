@@ -67,7 +67,10 @@ export async function searchCommons(query, { fetchFn = fetch, headers = {}, excl
     // labels in another language
     if (/(^|[-_ (])(ar|fa|eo|es|fr|de|it|pt|ru|rus|zh|zh-hans|zh-hant|zh-tw|ja|ko|hi|bn|ta|te|ml|mr|pa|gu|kn|ur|tr|pl|nl|sv|no|nb|da|fi|cs|sk|hu|ro|el|he|uk|vi|id|ms|th|ca|gl|eu|hr|sr|sl|bg|lt|lv|et|is|ga|cy|az|kk|ka|hy|sq|mk|bs|af|sw|be|lmo|su|ast|oc|la)([-_ .)0-9]|$)/i.test(title.replace(/\.svg$/i, ' ')) || /farsi|persian|arabic|spanish|french|german|russian|chinese|hindi|italian|portuguese/i.test(title)) score -= 16;
     if (/diagram|labell?ed|anatomy|structure|cross.?section|parts/i.test(title)) score += 2;
-    if (/numlabel|numbered|numbers|blank|unlabell?ed|no.?text|without.?text|map|flag|logo|icon|simple/i.test(title)) score -= 10;
+    if (/numlabel|numbered|numbers|blank|unlabell?ed|no.?text|without.?text|\bclean\b|map|flag|logo|icon|simple/i.test(title)) score -= 10;
+    // Any other short language code at the end ("… syc.svg", "…-pt-br.svg") means labels in another language.
+    const tail = title.replace(/\.svg$/i, '').match(/[-_ (]([a-z]{2,3})(?:[-_][a-z]{2,4})?\)?$/i);
+    if (tail && !/^(en|svg|art|map|png|new|old|big|alt)$/i.test(tail[1])) score -= 12;
     out.push({ title, url: ii.url.split('?')[0], page: ii.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(p.title)}`,
       size: ii.size, license, licenseUrl: strip(meta.LicenseUrl), author: strip(meta.Artist).slice(0, 120), score });
   }
@@ -77,27 +80,73 @@ export async function searchCommons(query, { fetchFn = fetch, headers = {}, excl
 // Finds, downloads and converts the best diagram. Returns the converted diagram or null.
 // Prefers diagrams with real text labels (so Inkwell can write its own), and avoids ones whose
 // lettering was turned into drawn shapes (it would be redrawn as blotchy ink).
-export async function findDiagram(query, { fetchFn = fetch, headers = {}, exclude = [], maxTries = 5, timeLimit = 12000 } = {}) {
+// Does a label the AI wants ("Right atrium") name a part of this diagram? Direction and size words
+// (left, right, upper…) don't count on their own, so "Right atrium" never matches "Right lung".
+// Finds, downloads and converts the best diagram. Returns the converted diagram or null.
+// Prefers diagrams with real text labels (so Inkwell can write its own), and avoids ones whose
+// lettering was turned into drawn shapes (it would be redrawn as blotchy ink).
+// Does a label the AI wants ("Right atrium") name a part of this diagram? Direction and size words
+// (left, right, upper…) don't count on their own, so "Right atrium" never matches "Right lung".
+const GENERIC = new Set(['left', 'right', 'upper', 'lower', 'top', 'bottom', 'front', 'back', 'inner', 'outer', 'middle', 'main', 'small', 'large', 'big', 'the', 'and', 'of', 'part', 'side']);
+const lwords = t => String(t).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+const stemW = w => w.replace(/(ies|es|s)$/, '');
+export function labelScore(want, part) {
+  const a = lwords(want).join(' '), b = lwords(part).join(' ');
+  if (!a || !b) return 0;
+  if (a === b) return 10;
+  const wa = lwords(want).map(stemW), wb = new Set(lwords(part).map(stemW));
+  const key = wa.filter(w => !GENERIC.has(w) && w.length > 2);
+  const hits = key.filter(w => wb.has(w)).length;
+  if (!hits) return 0;                                    // only shared words like "left" or "right"
+  const sideA = wa.filter(w => GENERIC.has(w)), sideB = lwords(part).map(stemW).filter(w => GENERIC.has(w));
+  if (sideA.some(w => ['left', 'right'].includes(w)) && sideB.some(w => ['left', 'right'].includes(w)) && !sideA.some(w => sideB.includes(w))) return 0; // left vs right
+  if (hits < key.length && !wb.has(key.at(-1))) return 0;  // "pulmonary artery" is not "pulmonary valve": the kind of part must agree
+  return hits === key.length ? 6 + hits : 2 + hits;
+}
+export function bestPart(want, parts) {
+  let best = null, bs = 0;
+  for (const p of parts || []) { const sc = labelScore(want, p.name); if (sc > bs) { bs = sc; best = p; } }
+  return bs >= 3 ? best : null;
+}
+// How well a diagram suits a lesson: the share of the wanted parts it labels, plus how richly labelled it is.
+export function diagramFit(d, want = []) {
+  const english = (d.parts || []).filter(p => /^[a-z][a-z ()'-]+$/i.test(p.name) && /[aeiou]/i.test(p.name)).length;
+  const matched = want.length ? want.filter(w => bestPart(w, d.parts)).length / want.length : 0;
+  return { english, matched, score: matched * 10 + Math.min(english, 14) * 0.5 };
+}
+
+// Finds, downloads and converts the best diagram for a topic. Several candidates are compared and the
+// one that labels the most of the parts the lesson explains wins (then the most richly labelled).
+// Diagrams whose lettering was turned into drawn shapes are avoided (they redraw as blotchy ink).
+export async function findDiagram(query, { fetchFn = fetch, headers = {}, exclude = [], maxTries = 9, timeLimit = 12000, want = [] } = {}) {
   const deadline = Date.now() + timeLimit;
   const cands = await searchCommons(query, { fetchFn, headers, exclude, deadline });
-  let fallback = null, busy = false;
-  for (const c of cands.slice(0, maxTries)) {
+  let best = null, bestScore = -1, busy = false, good = 0;
+  const pool = cands.slice(0, maxTries);
+  const tryOne = async c => {
     try {
-      if (Date.now() > deadline) { busy = true; break; }
       const r = await politeFetch(c.url, fetchFn, headers, deadline);
-      if (!r) { busy = true; continue; }
-      if (!r.ok) continue;
+      if (!r) { busy = true; return; }
+      if (!r.ok) return;
       const d = convertSvg(await r.text());
-      if (!d || d.strokes.length < 8) continue;
-      const out = { ...d, source: { title: c.title, page: c.page, license: c.license, licenseUrl: c.licenseUrl, author: c.author } };
-      const english = d.parts.filter(p => /^[a-z][a-z ()'-]+$/i.test(p.name) && /[aeiou]/i.test(p.name)).length;
-      if (english >= 3 && !d.stats.letterShapes) return out;
-      if (!fallback && !d.stats.letterShapes) fallback = out;
+      if (!d || d.strokes.length < 8 || d.stats.letterShapes) return;
+      const fit = diagramFit(d, want);
+      if (fit.english >= 3) good++;
+      // Search order breaks ties, so an equally good file that ranked higher wins.
+      const score = fit.score + (fit.english >= 3 ? 3 : 0) - pool.indexOf(c) * 0.01;
+      if (score > bestScore) { bestScore = score; best = { ...d, fit, source: { title: c.title, page: c.page, license: c.license, licenseUrl: c.licenseUrl, author: c.author } }; }
     } catch { /* try the next one */ }
+  };
+  // Three at a time, stopping once a diagram covers most of the lesson's parts and is well labelled.
+  for (let i = 0; i < pool.length; i += 3) {
+    if (Date.now() > deadline) { busy = true; break; }
+    await Promise.all(pool.slice(i, i + 3).map(tryOne));
+    if (best && ((want.length && best.fit.matched >= 0.75 && best.fit.english >= 5) || (!want.length && good >= 2))) break;
   }
+  if (best) delete best.fit;
   // Throttled or out of time: say so, so callers retry later instead of remembering "nothing found".
-  if (!fallback && busy) throw new Error('Wikimedia Commons is busy');
-  return fallback;
+  if (!best && busy) throw new Error('Wikimedia Commons is busy');
+  return best;
 }
 
 // ---------------------------------------------------------------- tiny XML parser
@@ -346,6 +395,21 @@ export function convertSvg(svgText, { width = 1000 } = {}) {
     }
     if (best) { best.sh.leader = true; parts.push({ name: t.text, x: best.x, y: best.y }); }
     else parts.push({ name: t.text, x: t.x + t.w / 2, y: t.y - t.size * 0.35, direct: true });
+  }
+  // A label without a pointer marks its part by sitting on it or next to it. Written inside a shape
+  // (e.g. "Left ventricle" in the chamber) it points at that spot; written in empty space beside a
+  // part, it points at the nearest line of the drawing instead of at blank paper.
+  const inside = (x, y, pts) => { let c = false; for (let i = 0, j = pts.length - 2; i < pts.length; j = i, i += 2) { const xi = pts[i], yi = pts[i + 1], xj = pts[j], yj = pts[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi) c = !c; } return c; };
+  const solid = shapes.filter(sh => !sh.leader && sh.pts.length >= 6);
+  for (const pt of parts) {
+    if (!pt.direct) continue;
+    if (solid.some(sh => sh.closed && sh.bb[0] <= pt.x && pt.x <= sh.bb[2] && sh.bb[1] <= pt.y && pt.y <= sh.bb[3] && inside(pt.x, pt.y, sh.pts))) continue;
+    let bd = Infinity, bx = pt.x, by = pt.y;
+    for (const sh of solid) {
+      if (sh.bb[0] - bd > pt.x || sh.bb[2] + bd < pt.x || sh.bb[1] - bd > pt.y || sh.bb[3] + bd < pt.y) continue;
+      for (let i = 0; i < sh.pts.length; i += 2) { const d = Math.hypot(sh.pts[i] - pt.x, sh.pts[i + 1] - pt.y); if (d < bd) { bd = d; bx = sh.pts[i]; by = sh.pts[i + 1]; } }
+    }
+    if (bd < maxLeader * 0.5) { pt.x = bx; pt.y = by; pt.snapped = true; }
   }
 
   // Drawn shapes (without the old labels' pointers), cropped to their bounds.

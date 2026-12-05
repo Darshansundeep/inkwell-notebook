@@ -2,6 +2,7 @@
 // hand-drawn pen strokes: shapes first, then connectors, then labels.
 import { rand } from './util.js';
 import { parsePath, hatchPolygon } from './svgpath.js';
+import { bestPart } from './realdiagram.js';
 
 const XH = 19; // x-height of diagram labels, page units
 
@@ -416,24 +417,14 @@ function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
 function real(hand, d, availW) {
   const r = d._real;
   if (!r?.strokes?.length) return null;
-  const norm = t => String(t).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const match = want => {
-    const nw = norm(want), ws = nw.split(' ').filter(x => x.length > 2);
-    let best = null, bs = 0;
-    for (const p of r.parts || []) {
-      const np = norm(p.name), pw = np.split(' ');
-      const sc = np === nw ? 10 : np.includes(nw) || nw.includes(np) ? 6 : ws.filter(x => pw.includes(x)).length * 2;
-      if (sc > bs) { bs = sc; best = p; }
-    }
-    return bs >= 2 ? best : null;
-  };
   const want = (d.labels || []).map(str).filter(Boolean).slice(0, 8);
-  const seen = new Set();
-  const own = () => (r.parts || []).slice(0, 6).map(p => ({ text: p.name, x: p.x, y: p.y }));
-  let labels = (want.length ? want.map(w => { const p = match(w); return p && { text: w, x: p.x, y: p.y }; }) : own())
-    .filter(l => l && !seen.has(`${l.x},${l.y}`) && seen.add(`${l.x},${l.y}`));
-  // The AI's part names barely match this diagram: label it with the diagram's own names instead.
-  if (want.length && labels.length < Math.min(2, want.length)) { seen.clear(); labels = own().filter(l => !seen.has(`${l.x},${l.y}`) && seen.add(`${l.x},${l.y}`)); }
+  const seen = new Set(), key = l => `${Math.round(l.x)},${Math.round(l.y)}`;
+  const add = (text, p, out) => { if (p && !seen.has(key(p)) && out.length < 8) { seen.add(key(p)); out.push({ text, x: p.x, y: p.y }); } };
+  let labels = [];
+  for (const w of want) add(w, bestPart(w, r.parts), labels);          // the parts the lesson explains, in its words
+  const usedNames = new Set(labels.map(l => l.text.toLowerCase()));
+  // Then the diagram's own labels, so the figure is fully annotated like a textbook plate.
+  for (const p of r.parts || []) if (labels.length < 8 && !usedNames.has(p.name.toLowerCase()) && /^[a-z][a-z ()'-]+$/i.test(p.name)) add(p.name.replace(/\b\w/g, c => c.toUpperCase()).replace(/\b(Of|And|The)\b/g, m => m.toLowerCase()), p, labels);
   const labelW = labels.length ? Math.round(Math.max(110, Math.min(200, availW * 0.19))) : 0;
   let drawW = Math.min(availW - (labels.length ? labelW * 2 + 60 : 0), 720), k = drawW / r.w;
   if (r.h * k > 760) { k = 760 / r.h; drawW = r.w * k; }
