@@ -80,7 +80,7 @@ export const GET = handle(async request => {
     const where = [f === 'disliked' && 'rating=eq.-1', f === 'liked' && 'rating=eq.1', f === 'repeated' && 'repeats=gt.0', who && `user_id=eq.${q(who)}`].filter(Boolean).join('&');
     const week = new Date(Date.now() - 7 * 864e5).toISOString();
     const [rows, recent] = await Promise.all([
-      db(`answer_log?${where ? where + '&' : ''}select=id,at,kind,notebook_id,question,topic,subject,response,labels:pictures->labels,rating,rating_note,repeats,repeat_of,user_id,profiles(email)&order=at.desc&limit=200`),
+      db(`answer_log?${where ? where + '&' : ''}select=id,at,kind,notebook_id,question,topic,subject,response,labels:pictures->labels,check:pictures->>check,rating,rating_note,repeats,repeat_of,user_id,profiles(email)&order=at.desc&limit=200`),
       db(`answer_log?at=gte.${q(week)}&select=rating,repeats,repeat_of,topic,kind&limit=20000`).catch(() => []),
     ]);
     const lessons = recent.filter(r => r.kind === 'lesson'), topics = {};

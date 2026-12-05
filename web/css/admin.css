@@ -180,3 +180,6 @@ code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 .ans-pages { display: flex; gap: 10px; flex-wrap: wrap; }
 .ans-pages img { width: min(420px, 100%); border-radius: 10px; box-shadow: 0 0 0 1px rgba(28, 24, 16, .08); background: #fbfaf6; }
 .ans-text.hidden { display: none; }
+.ans-check { justify-self: start; max-width: min(640px, 100%); background: #f3eefc; border-radius: 14px 14px 4px 14px; padding: 8px 12px; display: grid; gap: 2px; }
+.ans-check small { color: var(--muted); font-size: 12px; font-weight: 600; }
+.ans-check span { color: #5a2f9a; overflow-wrap: anywhere; }

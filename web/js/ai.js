@@ -168,6 +168,7 @@ export class MagicWriter {
     if (this.session) return;
     if (!given && !resume && !interrupt) this.app.notePendingAsk?.({ q: question || '', handwritten: !question && !!image, request: request || '' });
     const answering = !!this.app.lesson()?.awaiting && !question;   // a typed question is a new question, not an answer
+    const answeringCheck = answering ? String(this.app.lesson()?.check || '') : '';
     const ed = this.editor;
     ed.clearSelection();
     const hand = await loadHand(settings.get('font'));
@@ -179,7 +180,7 @@ export class MagicWriter {
       hand, board, page, color: board ? '#f4f1e6' : settings.get('aiColor'),
       queue: [], cur: null, done: false, instant: settings.get('speed') === 'instant', pace: pace(), effect: settings.get('writeEffect') || 'fade',
       ctrl: new AbortController(), touched: new Set(), raw: '', question, typed: !!question && !quiet, last: 0, tip: null, pauseLeft: 0, k: phoneK,
-      inkLines: inkLines || [], request: request || '', inkPage: page, answering,
+      inkLines: inkLines || [], request: request || '', inkPage: page, answering, answeringCheck,
       interrupt: interrupt || null, resume: !!resume, startedAt: Date.now(), paused: false, allParts: [], partNow: null,
     };
     s.ready = new Promise(r => { s.readyDone = r; });
@@ -1148,7 +1149,7 @@ Read their writing in that context and decide:
     if (s.raw && !s.resume) {
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
       // Kept for the admin's Answers view (with the learner's 👍/👎 and repeats).
-      if (!s.silent || s.request === 'hint') this.app.logAnswer?.({ question: s.question || '', raw: s.raw, pictures: s.pics || [], pages: [...new Set([s.inkPage, s.page].filter(Boolean))],
+      if (!s.silent || s.request === 'hint') this.app.logAnswer?.({ question: s.question || '', raw: s.raw, pictures: s.pics || [], check: s.answeringCheck || '', pages: [...new Set([s.inkPage, s.page].filter(Boolean))],
         kind: s.request === 'hint' ? 'hint' : s.request === 'drawing' ? 'drawing' : s.request === 'review' ? 'review' : s.answering ? 'answer' : 'lesson' });
     }
     this.app.aiStatus(null);

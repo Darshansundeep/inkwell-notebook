@@ -432,7 +432,7 @@ async function answers() {
   }
   threads.reverse();
   const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); e.target._load?.(); } }), { rootMargin: '300px' });
-  $('#a-body').replaceChildren(
+  $('#a-body').replaceChildren(...[
     h('h2', {}, 'Answers'),
     h('p', { class: 'lead' }, 'Each learner\'s lessons as they happened: what they asked, and the page Inkwell wrote back (with its diagram), then their next question. 👍/👎 and questions asked again show how well each answer worked. Learners\' questions are private: let learners and parents know admins can see them.'),
     h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
@@ -441,7 +441,7 @@ async function answers() {
     week.topRepeated?.length ? h('div', { class: 'card' }, h('h3', {}, 'Most repeated topics this week'),
       h('div', { class: 'm-meta' }, ...week.topRepeated.map(([t, c]) => h('span', { class: 'chip-soft' }, `${t} · asked again ${c}×`)))) : null,
     h('div', { class: 'a-row' }, chip('all', 'All'), chip('disliked', '👎 Disliked'), chip('liked', '👍 Liked'), chip('repeated', '🔁 Asked again')),
-    threads.length ? h('div', { class: 'ans-list' }, ...threads.map(t => threadCard(t, seen))) : h('div', { class: 'a-empty' }, answerFilter === 'all' ? 'No lessons yet. They appear here as learners ask questions.' : 'Nothing here yet.'));
+    threads.length ? h('div', { class: 'ans-list' }, ...threads.map(t => threadCard(t, seen))) : h('div', { class: 'a-empty' }, answerFilter === 'all' ? 'No lessons yet. They appear here as learners ask questions.' : 'Nothing here yet.')].filter(Boolean));
 }
 // Lessons saved before the handwriting was read back: the AI's reading of it is the first line of the answer.
 function shownQuestion(r) {
@@ -449,13 +449,14 @@ function shownQuestion(r) {
   const first = String(r.response || '').split('\n')[0].trim();
   return first && !first.startsWith('#') && !first.startsWith('[') && first.length < 200 ? first : (r.question || '(question)');
 }
-const KIND_ASK = { lesson: 'Asked', answer: 'Answered the "Your turn" question', hint: 'Asked for a hint', drawing: 'Asked about their drawing', review: 'Daily review' };
+const KIND_ASK = { lesson: 'Asked', answer: 'Learner answered', hint: 'Asked for a hint', drawing: 'Asked about their drawing', review: 'Daily review' };
 function threadCard(t, seen) {
   const when = d => new Date(d).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const bad = t.turns.some(r => r.rating === -1 || r.repeats);
   return h('article', { class: 'ans-thread' + (bad ? ' bad' : '') },
     h('div', { class: 'ans-head' }, h('b', {}, t.turns[0].topic || t.turns[0].question || 'Lesson'),
       h('span', { class: 'hint' }, `${loginName(t.email)} · ${when(t.first)}${t.turns.length > 1 ? ` · ${t.turns.length} questions` : ''}`)),
+    t.turns[0].kind === 'answer' && answerFilter === 'all' ? h('p', { class: 'hint', style: { margin: 0 } }, 'This lesson started before its question was saved (or earlier than the last 200 answers), so it begins with the learner\'s answers.') : null,
     ...t.turns.map(r => turnView(r, seen)));
 }
 function turnView(r, seen) {
@@ -469,6 +470,7 @@ function turnView(r, seen) {
   seen.observe(pages);
   const text = h('div', { class: 'ans-text open hidden' }, String(r.response || ''));
   return h('div', { class: 'ans-turn' },
+    r.check ? h('div', { class: 'ans-check' }, h('small', {}, 'Inkwell asked'), h('span', {}, `Your turn: ${r.check}`)) : null,
     h('div', { class: 'ans-q' }, h('small', {}, KIND_ASK[r.kind] || 'Asked'), h('b', {}, shownQuestion(r))),
     h('div', { class: 'ans-a' },
       h('small', {}, `Inkwell answered · ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`),

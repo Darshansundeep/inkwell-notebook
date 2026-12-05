@@ -41,7 +41,7 @@ export const POST = handle(async request => {
     user_id: profile.id, notebook_id: cut(b.notebookId, 60), kind, question, topic: cut(b.topic, 120), subject: cut(b.subject, 60),
     response: cut(b.response, 6000), repeat_of: repeatOf,
     // The pictures used, and small images of the answer's pages (what the learner saw), for the admin.
-    pictures: { labels: Array.isArray(b.pictures) ? b.pictures.slice(0, 6).map(p => cut(p, 160)) : [],
+    pictures: { check: cut(b.check, 400) || undefined, labels: Array.isArray(b.pictures) ? b.pictures.slice(0, 6).map(p => cut(p, 160)) : [],
       snapshots: (Array.isArray(b.snapshots) ? b.snapshots : []).filter(x => typeof x === 'string' && /^data:image\/(jpeg|png);base64,/.test(x) && x.length < 400000).slice(0, 2) },
   } });
   return json({ id: row?.id, repeat: !!repeatOf });

@@ -422,7 +422,7 @@ function plainAnswer(raw) {
     if (!text) return /diagram/.test(t) ? `[picture: ${x.scene || x.kind || 'diagram'}]` : '';
     return t === 'check' || t === 'quiz' ? `Your turn: ${text}` : /heading|title|section/.test(t) ? `# ${text}` : text; }).filter(Boolean).join('\n');
 }
-app.logAnswer = async ({ question, raw, pictures, kind, pages = [] }) => {
+app.logAnswer = async ({ question, raw, pictures, kind, pages = [], check = '' }) => {
   if (!account.hosted || !app.nb) return;
   const L = app.lesson() || {};
   // A handwritten question: the AI's reading of it (the first line of its answer).
@@ -432,7 +432,7 @@ app.logAnswer = async ({ question, raw, pictures, kind, pages = [] }) => {
   for (const pg of pages.slice(0, 2)) { try { if (pg?.strokes?.length) snapshots.push(imageOnce(renderPage(pg, 620), 'image/jpeg', 0.7)); } catch { /* skip */ } }
   try {
     const r = await fetch('/api/answers', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ question, response: plainAnswer(raw), topic: L.topic || '', subject: L.subject || '', kind, pictures, snapshots, notebookId: app.nb.id }) });
+      body: JSON.stringify({ question, response: plainAnswer(raw), topic: L.topic || '', subject: L.subject || '', kind, pictures, snapshots, check, notebookId: app.nb.id }) });
     const j = await r.json().catch(() => ({}));
     if (j.id && (kind === 'lesson' || kind === 'answer')) showRateBar(j.id);
   } catch { /* offline: not logged */ }
