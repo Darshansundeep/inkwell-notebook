@@ -87,8 +87,11 @@ try {
   await p.click('#hint-card-x');
   // ---- wrong answer is re-explained with a picture
   calls.length = 0;
+  const inkBefore = await p.evaluate(() => window.__t.editor.page.strokes.filter(s => s.ai && s.color === '#24221e').length);
   await ask(p, 'e2e-wrong right side');
-  check('wrong answer re-explained with a diagram', calls.some(c => c.startsWith('Give the ONE')), calls.join(', '));
+  // The re-explanation must have a picture: a textbook scene (here, the heart) or one the AI draws.
+  const inkAfter = await p.evaluate(() => window.__t.editor.page.strokes.filter(s => s.ai && s.color === '#24221e').length);
+  check('wrong answer re-explained with a diagram', inkAfter > inkBefore + 10 || calls.some(c => c.startsWith('Give the ONE')), `${inkAfter - inkBefore} new drawing strokes; ${calls.join(', ')}`);
   // ---- interruption: pause, read, continue (exactly one extra request)
   await p.evaluate(() => { const s = JSON.parse(localStorage.getItem('inkwell.settings') || '{}'); s.speed = 'normal'; localStorage.setItem('inkwell.settings', JSON.stringify(s)); });
   await p.reload(); await p.waitForTimeout(2500); await continueLesson(p);

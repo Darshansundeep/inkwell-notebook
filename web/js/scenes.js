@@ -12,9 +12,17 @@ import volcano from './scenes/volcano.js';
 import circuit from './scenes/circuit.js';
 import light from './scenes/light.js';
 import lab from './scenes/lab.js';
+import forces from './scenes/forces.js';
+import plant from './scenes/plant.js';
+import cell from './scenes/cell.js';
+import heart from './scenes/heart.js';
+import layers from './scenes/layers.js';
+import waterCycle from './scenes/water_cycle.js';
+import solarSystem from './scenes/solar_system.js';
+import foodChain from './scenes/food_chain.js';
 
 // Order matters when choosing by topic words: specific scenes first, the broadest (lab) last.
-export const SCENES = Object.fromEntries([volcano, light, circuit, lab].map(s => [s.name, s]));
+export const SCENES = Object.fromEntries([volcano, waterCycle, solarSystem, foodChain, heart, cell, plant, forces, light, circuit, layers, lab].map(s => [s.name, s]));
 
 const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 

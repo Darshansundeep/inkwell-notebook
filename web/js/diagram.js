@@ -371,7 +371,8 @@ function sketch(hand, d, availW) {
     const angles = st === 'cross' ? [45, -45] : st === 'vertical' ? [90] : [45];
     for (const a of angles) for (const l of hatchPolygon(poly, gap * Math.max(0.7, Math.min(1.4, k / 3)), a)) ops.push({ pts: l, phase: 2, thin: true });
   };
-  const weight = s => Math.max(0.5, Math.min(3, num(s.w ?? s.weight ?? s.stroke, 1)));
+  // Line weight: "weight"/"stroke", or "w" on lines and paths (on rects and boxes "w" is the width).
+  const weight = s => Math.max(0.5, Math.min(3, num(s.weight ?? s.stroke ?? (/^(rect|box|rectangle)$/i.test(String(s.shape || s.type || s.kind || '')) ? 1 : s.w), 1)));
   for (const s of shapes) {
     const kind = String(s.shape || s.type || s.kind || (s.d ? 'path' : '')).toLowerCase();
     if (kind === 'path' || s.d) {

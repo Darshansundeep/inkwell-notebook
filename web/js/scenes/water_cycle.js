@@ -35,7 +35,7 @@ const line = (x1, y1, x2, y2, w = 1.1) => [{ d: `M ${x1} ${y1} L ${x2} ${y2}`, w
 export default {
   name: 'water_cycle',
   title: 'The water cycle',
-  match: /\b(water cycle|hydrological cycle|hydrologic cycle|evaporation and condensation|condensation and evaporation|rain formation|how rain (is formed|forms)|how clouds form|precipitation and evaporation)\b/i,
+  match: /\b(water cycle|hydrological cycle|hydrologic cycle|evaporation and condensation|condensation and evaporation|rain formation|how (is )?rain (is )?(formed|forms|made)|how clouds (are )?form(ed)?|why does it rain|where does rain come from|precipitation and evaporation)\b/i,
   parts: ['Sun', 'Evaporation', 'Transpiration', 'Condensation', 'Clouds', 'Precipitation', 'Collection', 'Surface run-off', 'Infiltration', 'Groundwater', 'Sea'],
   synonyms: {
     'Sun': ["sun's heat", 'heat from the sun', 'sunlight', 'the sun', 'solar energy'],

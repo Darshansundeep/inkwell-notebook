@@ -81,7 +81,7 @@ function ramp(d) {
     ...arrow(c[0], c[1], c[0], c[1] + 52),                                                 // weight: straight down
     ...arrow(...at(0, H), ...at(0, H + 36)),                                               // normal reaction: out of the surface
   ];
-  const anchors = { 'Inclined plane': [180, 128], 'Block': at(-10, 8), 'Weight': [c[0], c[1] + 40], 'Normal force': at(0, H + 26), 'Angle of slope': [44, 134] };
+  const anchors = { 'Inclined plane': [220, 104], 'Block': at(-10, 8), 'Weight': [c[0], c[1] + 40], 'Normal force': at(0, H + 26), 'Angle of slope': [44, 134] };
   if (pushed) {
     // Pushed up the slope: friction acts down the slope, against the motion.
     shapes.push(...arrow(...at(-L / 2 - 40, H / 2), ...at(-L / 2, H / 2)));               // push, up the slope

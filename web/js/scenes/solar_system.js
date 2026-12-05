@@ -1,18 +1,18 @@
 // The solar system, as textbooks draw it: the Sun as a large curve at the left and the eight planets in
 // order on their orbits (Mercury, Venus, Earth, Mars, the asteroid belt, Jupiter, Saturn, Uranus, Neptune),
 // with rough relative sizes (Jupiter largest, Saturn with its rings). Distances are not to scale.
-// Coordinates: 250 x 150; the Sun's centre is off the page at the left.
+// Coordinates: 250 x 176; the Sun's centre is off the page at the left.
 const f = v => Math.round(v * 10) / 10;
 const RAD = Math.PI / 180;
-const SX = -120, SY = 75, SR = 138, W = 250, H = 150;
+const SX = -130, SY = 88, SR = 150, W = 250, H = 176;
 const at = (r, deg) => [SX + Math.cos(deg * RAD) * r, SY + Math.sin(deg * RAD) * r];
 // Orbit radius, height on the page (inner planets step down, outer ones step up, so label lines never
 // cross a planet), planet radius. The angle on the orbit follows from the height.
 const PLANETS = [
-  ['Mercury', 156, 32, 2.2], ['Venus', 172, 52, 3.4], ['Earth', 190, 78, 3.6], ['Mars', 206, 106, 2.8],
-  ['Jupiter', 257, 116, 11], ['Saturn', 291, 92, 8.5], ['Uranus', 321, 60, 6], ['Neptune', 348, 28, 5.8],
+  ['Mercury', 166, 30, 2.2], ['Venus', 182, 58, 3.4], ['Earth', 200, 90, 3.6], ['Mars', 216, 124, 2.8],
+  ['Jupiter', 267, 136, 11], ['Saturn', 301, 106, 8.5], ['Uranus', 331, 68, 6], ['Neptune', 358, 30, 5.8],
 ].map(([n, r, y, pr]) => [n, r, Math.asin((y - SY) / r) / RAD, pr]);
-const BELT = [215, 230];
+const BELT = [226, 241];
 // How far round an orbit of radius r stays on the page.
 const span = r => Math.min(Math.asin(Math.min(1, (SY - 4) / r)), Math.acos(Math.min(1, (-SX + 2) / r))) / RAD;
 const polyline = pts => ({ d: pts.map(([x, y], i) => `${i ? 'L' : 'M'} ${f(x)} ${f(y)}`).join(' ') });
@@ -21,7 +21,7 @@ const arcPts = (r, a0, a1) => { const n = Math.max(4, Math.ceil(Math.abs(a1 - a0
 export default {
   name: 'solar_system',
   title: 'The solar system',
-  match: /\b(solar system|the planets|eight planets|8 planets|planets? (of|in) (the|our) solar|orbits? of (the )?planets|planets? (orbit|go round|revolve)|the sun and (the )?planets|inner (and|&) outer planets|order of the planets)\b/i,
+  match: /\b(asteroid belt|gas giants?|(planet )?(jupiter|saturn|uranus|neptune)|inner planets|outer planets|solar system|the planets|eight planets|8 planets|planets? (of|in) (the|our) solar|orbits? of (the )?planets|planets? (orbit|go round|revolve)|the sun and (the )?planets|inner (and|&) outer planets|order of the planets)\b/i,
   parts: ['Sun', 'Mercury', 'Venus', 'Earth', 'Mars', 'Asteroid belt', 'Jupiter', 'Saturn', 'Uranus', 'Neptune', 'Orbit'],
   synonyms: {
     'Sun': ['the sun', 'star', 'our star'],
@@ -50,7 +50,7 @@ export default {
       const y0 = Math.max(4, p0[1]), y1 = Math.min(H - 4, p1[1]);
       if (y1 - y0 > 2) shapes.push({ d: `M ${f(y0 - c)} ${f(y0)} L ${f(y1 - c)} ${f(y1)}`, w: 0.45 });
     }
-    anchors['Sun'] = at(SR, 12).map(f);
+    anchors['Sun'] = at(SR, 24).map(f);
     // Orbits, with a gap where each planet sits.
     for (const [, r, a, pr] of PLANETS) {
       const m = span(r), gap = ((pr + (pr > 8 ? 9 : 1.6)) / r) / RAD;
@@ -91,10 +91,10 @@ export default {
       if (PLANETS.some(([, pr0, pa, prr]) => { const [px, py] = at(pr0, pa); return Math.hypot(px - x, py - y) < prr + 3; })) continue;
       shapes.push({ shape: 'circle', x: f(x), y: f(y), r: 0.8 + (i % 3) * 0.25 });
     }
-    const [bx, by] = at(223, -14);
+    const [bx, by] = at(234, -16.5);
     shapes.push({ shape: 'circle', x: f(bx), y: f(by), r: 1.2 });
     anchors['Asteroid belt'] = [f(bx), f(by)];
-    anchors['Orbit'] = at(348, 10.5).map(f);
+    anchors['Orbit'] = at(358, 11.6).map(f);
     return { w: W, h: H, shapes, anchors };
   },
 };
