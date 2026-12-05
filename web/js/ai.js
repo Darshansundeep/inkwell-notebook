@@ -220,7 +220,7 @@ export class MagicWriter {
         const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 30000);
         const q = String(p.search || p.topic || '');
         const check = checkDiagram(provider, r, { topic: String(p.search || p.topic || s.question || ''), want, signal: ctrl.signal })
-          .then(res => { this.app.reportDiagram?.(q, r, res.topicOk ? { verdicts: res.verdicts } : { topicOk: false }); return res; })
+          .then(res => { if (res.empty && res.topicOk) return null; this.app.reportDiagram?.(q, r, res.topicOk ? { verdicts: res.verdicts } : { topicOk: false }); return res; })
           .catch(() => null).finally(() => clearTimeout(timer));
         const res = await Promise.race([check, new Promise(r => setTimeout(() => r(null), 6000))]);
         if (!res) return;   // not checked in time: only labels with real pointer lines are shown
@@ -344,7 +344,7 @@ Do not rewrite style or wording that is correct.`;
     const ctrl = new AbortController();
     const stop = () => ctrl.abort();
     s.ctrl.signal.addEventListener('abort', stop);
-    const timer = setTimeout(stop, 15000);
+    const timer = setTimeout(stop, 25000);   // room for models that think first; the lesson's own picture follows if not
     try {
     for (let attempt = 0; attempt < 1 && !ctrl.signal.aborted; attempt++) {
       const found = [];

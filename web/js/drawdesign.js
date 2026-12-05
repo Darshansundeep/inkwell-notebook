@@ -12,9 +12,13 @@ Reply ONLY with JSON lines, one per step: {"type":"step","say":"...","shapes":[.
 const CHECK = `You check simple children's drawings. Look at the picture and answer honestly.
 Reply ONLY with one JSON line: {"type":"verdict","score":<1-10, how clearly a 7-year-old would recognise it as the named thing>,"why":"<one short reason>"}`;
 
-async function collect(provider, req, signal) {
+// One request with its own time limit (and the learner's Cancel). A request that runs out of time throws.
+async function collect(provider, req, signal, ms) {
+  const ctrl = new AbortController(), stop = () => ctrl.abort();
+  const timer = setTimeout(stop, ms); signal?.addEventListener('abort', stop);
   const found = [], parser = new PartParser(p => found.push(p));
-  for await (const d of streamText(provider, req, signal)) parser.push(d);
+  try { for await (const d of streamText(provider, req, ctrl.signal)) parser.push(d); }
+  finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
   parser.end();
   return found;
 }
@@ -32,14 +36,19 @@ export async function makeDrawing(provider, name, { signal, onStatus } = {}) {
   let feedback = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     onStatus?.(attempt ? 'Making it simpler' : 'Designing your drawing');
-    const parts = await collect(provider, { question: `Design a drawing lesson for: ${name}.${feedback ? ` The last design was not good enough: ${feedback}. Make it simpler and more clearly a ${name}.` : ''}`, history: [], system: DESIGN, kind: 'helper' }, signal);
+    let parts;
+    try { parts = await collect(provider, { question: `Design a drawing lesson for: ${name}.${feedback ? ` The last design was not good enough: ${feedback}. Make it simpler and more clearly a ${name}.` : ''}`, history: [], system: DESIGN, kind: 'helper' }, signal, 90000); }
+    catch (e) { if (signal?.aborted) throw e; return { error: 'the AI took too long to design it' }; }
     const steps = parts.filter(p => /step/i.test(p.type || '')).map(p => ({ say: p.say, shapes: p.shapes }));
     const made = subjectFromSpec(name, steps);
     if (made.error) { feedback = made.error; continue; }
     if (!provider.vision) return { subject: made.subject, steps, score: 6 };
     onStatus?.('Checking your drawing');
-    const v = (await collect(provider, { question: `Is this a drawing of: ${name}?`, image: drawingImage(made.subject), history: [], system: CHECK, kind: 'check' }, signal)).find(p => /verdict/i.test(p.type || ''));
-    const score = +v?.score || 0;
+    let v;
+    try { v = (await collect(provider, { question: `Is this a drawing of: ${name}?`, image: drawingImage(made.subject), history: [], system: CHECK, kind: 'check' }, signal, 40000)).find(p => /verdict/i.test(p.type || '')); }
+    catch (e) { if (signal?.aborted) throw e; return { subject: made.subject, steps, score: 0 }; }   // not checked in time: use it, but don't share it
+    if (!v || !(+v.score)) return { subject: made.subject, steps, score: 0 };   // no clear verdict: use it, but don't share it
+    const score = +v.score;
     if (score >= 6) return { subject: made.subject, steps, score };
     feedback = v?.why || 'it does not look like the thing';
   }

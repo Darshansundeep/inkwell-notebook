@@ -40,5 +40,7 @@ export async function checkDiagram(provider, r, { topic, want = [], signal } = {
   const verdicts = {};
   for (const p of found) if (/dot/i.test(p.type || '') && labels[+p.n - 1]) verdicts[labels[+p.n - 1].part] = p.match === true && !/^(blank|unclear)/i.test(String(p.sees || ''));
   const t = found.find(p => /topic/i.test(p.type || ''));
+  // No verdicts at all (an empty or unreadable reply) means "not checked", never "every label failed".
+  if (!Object.keys(verdicts).length) return { verdicts: {}, topicOk: t ? t.ok !== false : true, checked: 0, empty: true };
   return { verdicts, topicOk: t ? t.ok !== false : true, checked: Object.keys(verdicts).length };
 }

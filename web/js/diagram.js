@@ -424,7 +424,7 @@ function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
 // labels are shown; unchecked diagrams show only labels with a real pointer line (the reliable kind).
 export function realLabels(r, wantLabels = []) {
   const want = wantLabels.map(str).filter(Boolean).slice(0, 8);
-  const v = r.verified || null, ok = p => v ? v[p.name] === true : !p.direct;
+  const v = r.verified && Object.keys(r.verified).length ? r.verified : null, ok = p => v ? v[p.name] === true : !p.direct;
   const seen = new Set(), key = l => `${Math.round(l.x)},${Math.round(l.y)}`;
   const add = (text, p, out) => { if (p && ok(p) && !seen.has(key(p)) && out.length < 8) { seen.add(key(p)); out.push({ text, x: p.x, y: p.y, part: p.name }); } };
   const labels = [];

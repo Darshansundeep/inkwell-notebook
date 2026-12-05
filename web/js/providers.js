@@ -178,8 +178,9 @@ async function* streamOpenAI(p, req, signal) {
     if (!data || data === '[DONE]') continue;
     let j; try { j = JSON.parse(data); } catch { continue; }
     if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
-    const d = j.choices?.[0]?.delta?.content;
-    if (d) yield d;
+    const delta = j.choices?.[0]?.delta || {};
+    if (delta.content) yield delta.content;
+    else if (delta.reasoning_content || delta.reasoning) yield '';   // thinking: not shown, but the model is working
   }
 }
 
@@ -205,6 +206,7 @@ async function* streamAnthropic(p, req, signal) {
     let j; try { j = JSON.parse(data); } catch { continue; }
     if (j.type === 'error') throw new Error(j.error?.message || 'Stream error');
     if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') yield j.delta.text;
+    else if (j.type === 'content_block_delta' && j.delta?.type === 'thinking_delta') yield '';   // thinking: the model is working
   }
 }
 
@@ -255,6 +257,20 @@ export class PartParser {
     }
     return st;
   }
+  // The top-level {...} objects in a line, in order (braces inside strings are ignored).
+  static objects(t) {
+    const out = []; let d = 0, str = false, esc = false, start = -1;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (esc) { esc = false; continue; }
+      if (str) { if (c === '\\') esc = true; else if (c === '"') str = false; continue; }
+      if (c === '"') str = true;
+      else if (c === '{') { if (d === 0) start = i; d++; }
+      else if (c === '}') { d--; if (d === 0 && start >= 0) { out.push(t.slice(start, i + 1)); start = -1; } }
+    }
+    if (d > 0 && start >= 0) out.push(t.slice(start));   // a cut-off last part: the repair step tries it
+    return out;
+  }
   line(l, whole = false) {
     l = l.trim();
     // A part spread over several lines (models often pretty-print JSON): collect it until it closes.
@@ -274,6 +290,16 @@ export class PartParser {
     if (l.includes('<think>')) { if (!l.includes('</think>')) { this.inThink = true; return; } l = l.replace(/<think>.*<\/think>/s, '').trim(); }
     if (!l || /^```/.test(l) || l === '[' || l === ']') return;
     l = l.replace(/,$/, '');
+    // Several parts on one line, a JSON array of parts, or parts wrapped in {"parts":[...]}: one at a time.
+    if (/^\[\s*\{/.test(l) || (l.startsWith('{') && PartParser.objects(l).length > 1)) {
+      const segs = PartParser.objects(l.replace(/^\[/, ''));
+      if (segs.length) { for (const seg of segs) this.line(seg, true); return; }
+    }
+    if (l.startsWith('{')) {
+      let o = null; try { o = JSON.parse(l); } catch { /* repaired below */ }
+      const list = o && !o.type && ['parts', 'content', 'items', 'lesson', 'answer', 'output', 'response'].map(k => o[k]).find(v => Array.isArray(v) && v.some(x => x && typeof x === 'object' && x.type));
+      if (list) { for (const x of list) if (x && typeof x === 'object') this.line(JSON.stringify(x), true); return; }
+    }
     if (l.startsWith('{') || /^"?type"?\s*:/.test(l)) {
       const part = parsePartLine(l);
       if (part) { this.count++; this.emit(part); }

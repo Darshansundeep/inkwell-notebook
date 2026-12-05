@@ -514,7 +514,8 @@ async function prepareLoop(keyOf, log, status, bar) {
         const r = await fetch(`/api/diagram?q=${encodeURIComponent(search)}&labels=${encodeURIComponent(labels.join('|'))}`, { headers: { authorization: `Bearer ${await account.token()}` }, cache: 'no-store' });
         const d = (await r.json()).diagram;
         if (d) {
-          const chk = await checkDiagram(provider, d, { topic: search, want: labels });
+          const chk = await checkDiagram(provider, d, { topic: search, want: labels, signal: AbortSignal.timeout(90000) });
+          if (chk.empty && chk.topicOk) { line(`${name}: the AI check gave no answer; it will be checked when first used.`, 'muted'); continue; }
           await fetch('/api/diagram', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' }, body: JSON.stringify({ q: search, verdicts: chk.verdicts, topicOk: chk.topicOk, source: d.source?.title || '' }) });
           const ok = Object.values(chk.verdicts).filter(Boolean).length;
           line(chk.topicOk ? `${name}: ${ok} of ${chk.checked} labels confirmed.` : `${name}: the AI says this is not a diagram of ${name}; set aside.`, chk.topicOk ? 'good' : 'bad');

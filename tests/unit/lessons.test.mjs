@@ -90,3 +90,14 @@ test('flat layers (skin, soil) are stacked bands, round ones (Earth, atom) are r
   const atom = localVisual({ title: 'Inside an atom', parts: [{ type: 'text', text: 'An atom has a nucleus and electron shells.' }, B('Nucleus: protons and neutrons.'), B('Inner shell: up to 2 electrons.'), B('Outer shell: up to 8 electrons.')] });
   assert.equal(atom.shapes[0].shape, 'circle'); assert.equal(atom.labels.at(-1).text, 'Nucleus', 'the nucleus is the centre ring');
 });
+
+test('every common reply shape is read into parts, never written as raw code', async () => {
+  const { PartParser } = await import('../../web/js/providers.js');
+  const A = { type: 'heading', text: 'Volcanoes' }, B = { type: 'text', text: 'Magma {rises}.' };
+  for (const t of [JSON.stringify([A, B]), JSON.stringify([A, B], null, 2), JSON.stringify({ parts: [A, B] }), JSON.stringify({ parts: [A, B] }, null, 2),
+    JSON.stringify(A) + ' ' + JSON.stringify(B), '<think>\nplan {x}\n</think>\n' + JSON.stringify(A) + '\n' + JSON.stringify(B)]) {
+    const out = []; const p = new PartParser(x => out.push(x)); p.push(t); p.end();
+    assert.deepEqual(out.map(o => o.type), ['heading', 'text'], t.slice(0, 40));
+    assert.ok(!out.some(o => /^\[|"type"/.test(String(o.text))));
+  }
+});

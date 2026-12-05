@@ -26,10 +26,10 @@ export const POST = handle(async request => {
     if (hasImage) throw new HttpError(400, 'Helper requests cannot include images.');
     body.max_tokens = Math.min(+body.max_tokens || 6000, 6000);   // room for models that think before answering
   }
-  if (kind === 'check') body.max_tokens = Math.min(+body.max_tokens || 900, 900); // a diagram check: short list of verdicts
+  if (kind === 'check') body.max_tokens = Math.min(+body.max_tokens || 4000, 4000); // a short list of verdicts, plus room to think first
   if (kind === 'review') {
     if (hasImage) throw new HttpError(400, 'Review requests cannot include images.');
-    body.max_tokens = Math.min(+body.max_tokens || 700, 700);  // a fact check: a few corrections at most
+    body.max_tokens = Math.min(+body.max_tokens || 3000, 3000);  // a few corrections at most, plus room to think first
   }
 
   const role = kind === 'answer' ? (hasImage ? 'vision' : 'lesson') : kind === 'review' ? 'helper' : kind;   // lesson | vision | helper | check
@@ -52,8 +52,10 @@ export const POST = handle(async request => {
   for (const p of candidates) {
     const [load] = await db('provider_load', { method: 'POST', prefer: 'return=representation', body: { provider_id: p.id } }).catch(() => [null]);
     const done = () => load && db(`provider_load?id=eq.${q(load.id)}`, { method: 'DELETE' }).catch(() => {});
-    const t0 = Date.now(), ctrl = new AbortController();
-    const slow = setTimeout(() => ctrl.abort(), FIRST_REPLY_MS);   // covers connecting AND the first words
+    const t0 = Date.now(), ctrl = new AbortController(), last = p === candidates.at(-1);
+    // Covers connecting AND the first words. The last model left is never cut off for being slow: a slow
+    // answer is better than none (it still has a generous limit).
+    const slow = setTimeout(() => ctrl.abort(), last ? 120000 : FIRST_REPLY_MS);
     try {
       const upstream = await callProvider(p, body, ctrl.signal);
       if (!upstream.ok) {
@@ -68,7 +70,7 @@ export const POST = handle(async request => {
       return streamBack(p, { reader, first }, profile, kind, { done, firstMs: Date.now() - t0, promptChars: JSON.stringify(body.messages || []).length });
     } catch (e) {
       clearTimeout(slow);
-      if (ctrl.signal.aborted) { lastError = `${p.name}: no reply within ${FIRST_REPLY_MS / 1000}s`; await rest(p, 30); }
+      if (ctrl.signal.aborted) { lastError = `${p.name}: no reply in time`; if (!last) await rest(p, 30); }
       else lastError = `${p.name}: ${e.message}`;
       done(); console.warn('provider failed', lastError);
     }

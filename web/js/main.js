@@ -1735,7 +1735,7 @@ function openDrawPicker(message) {
   $$('#draw-level button').forEach(b => { b.classList.toggle('active', b.dataset.level === level); b.onclick = () => { level = b.dataset.level; $$('#draw-level button').forEach(x => x.classList.toggle('active', x === b)); }; });
   $('#draw-go').disabled = true;
   $('#draw-any').value = '';
-  $('#draw-any-go').onclick = () => { const v = $('#draw-any').value.trim(); if (!v) return $('#draw-any').focus(); dlg.close(); drawAnything(v, level); };
+  $('#draw-any-go').onclick = () => { const v = $('#draw-any').value.trim(); if (!v) return $('#draw-any').focus(); drawAnything(v, level, { dlg }); };
   $('#draw-any').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#draw-any-go').click(); } };
   // Drawings other learners asked for (shared, already checked).
   if (account.hosted) (async () => {
@@ -1766,12 +1766,18 @@ app.startDrawing = async subject => {
 const localDrawings = () => { try { return JSON.parse(localStorage.getItem('inkwell.drawings') || '{}'); } catch { return {}; } };
 const drawKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/^(a|an|the) /, '').replace(/s$/, '').replace(/ /g, '-').slice(0, 60);
 let designing = false;
-async function drawAnything(name, level = 'trace') {
+async function drawAnything(name, level = 'trace', { dlg = null } = {}) {
   name = String(name || '').trim().slice(0, 40);
   if (!name || designing) return;
   const p = currentProvider();
   if (!p) return toast('First connect an AI model.');
   designing = true;
+  // In the picker: it stays open with a progress panel and Cancel until the drawing is ready.
+  const ctrl = new AbortController();
+  const busy = on => { if (!dlg) return; $('#draw-busy').classList.toggle('hidden', !on); dlg.classList.toggle('designing', on); };
+  const status = t => { if (dlg) $('#draw-busy-text').textContent = `${t}…`; else app.aiStatus(t); };
+  $('#draw-busy-cancel').onclick = () => { ctrl.abort(); busy(false); designing = false; };
+  busy(true); status(`Getting "${name}" ready`);
   try {
     let steps = null;
     if (account.hosted) {
@@ -1780,16 +1786,19 @@ async function drawAnything(name, level = 'trace') {
     } else steps = localDrawings()[drawKey(name)] || null;
     let subject = steps && subjectFromSpec(name, steps).subject;
     if (!subject) {
-      const made = await makeDrawing(p, name, { onStatus: t => app.aiStatus(t) });
+      const made = await makeDrawing(p, name, { onStatus: status, signal: ctrl.signal });
       app.aiStatus(null);
-      if (made.error) { openDrawPicker(`I couldn't design a good "${name}" drawing this time. Try another, or pick one of these:`); return; }
+      if (ctrl.signal.aborted) return;
+      if (made.error) { busy(false); dlg?.close(); openDrawPicker(`I couldn't make a good "${name}" drawing this time (${made.error}). Try another, or pick one of these:`); return; }
       subject = made.subject;
-      if (account.hosted) fetch('/api/drawing', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' }, body: JSON.stringify({ name, steps: made.steps, score: made.score }) }).catch(() => {});
-      else { const all = localDrawings(); all[drawKey(name)] = made.steps; localStorage.setItem('inkwell.drawings', JSON.stringify(all)); }
+      if (made.score >= 6 && account.hosted) fetch('/api/drawing', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' }, body: JSON.stringify({ name, steps: made.steps, score: made.score }) }).catch(() => {});
+      else if (made.score >= 6) { const all = localDrawings(); all[drawKey(name)] = made.steps; localStorage.setItem('inkwell.drawings', JSON.stringify(all)); }
     }
+    if (ctrl.signal.aborted) return;
+    busy(false); dlg?.close();
     await ensureNotebook();
     draw.start(subject, level);
-  } catch (e) { app.aiStatus(null); toast(`Couldn't make that drawing: ${e.message}`); }
+  } catch (e) { busy(false); app.aiStatus(null); if (!ctrl.signal.aborted) toast(`Couldn't make that drawing: ${e.message}`); }
   finally { designing = false; app.aiStatus(null); }
 }
 // The learner asked for feedback on a finished drawing: the AI looks at it and writes on the page.
@@ -1816,7 +1825,7 @@ async function tidyMemories() {
   try {
     const system = 'You keep a tutor\'s private notes about ONE learner. Merge the notes you are given into at most 12 short, lasting, useful notes (max 20 words each): interests, what they find hard or easy, how they like to learn, their level in each subject, what motivates them. Combine duplicates, prefer the newest when notes disagree, and drop one-off details. Never include personal details such as full name, address, school or phone. Reply ONLY with JSON lines like {"type":"memory","note":"..."}.';
     const found = [], parser = new PartParser(x => found.push(x));
-    for await (const d of streamText(p, { question: list.map(m => `- ${m.note}`).join('\n'), history: [], system, kind: 'helper' })) parser.push(d);
+    for await (const d of streamText(p, { question: list.map(m => `- ${m.note}`).join('\n'), history: [], system, kind: 'helper' }, AbortSignal.timeout(90000))) parser.push(d);
     parser.end();
     const notes = found.filter(x => /memory/i.test(x.type || '') && x.note).map(x => String(x.note).trim()).filter(Boolean).slice(0, 12);
     if (notes.length >= 3) memories.replace(list.map(m => m.id), notes);
