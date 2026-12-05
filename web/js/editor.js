@@ -136,13 +136,13 @@ export class Editor {
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h);
     c.setTransform(cs, 0, 0, cs, 0, 0);
     const ids = this.sel?.ids;
-    drawStrokes(c, ids ? this.page.strokes.filter(s => !ids.has(s.id)) : this.page.strokes);
+    drawStrokes(c, ids ? this.page.strokes.filter(s => !ids.has(s.id)) : this.page.strokes, null, this.minW());
     this.markDirty('paper', 'overlay');
   }
   addToCache(s) {
     const c = this.cctx;
     if (TOOLS[s.tool]?.under) c.globalCompositeOperation = 'destination-over';
-    drawStroke(c, s);
+    drawStroke(c, s, s.pts, this.minW());
     c.globalCompositeOperation = 'source-over';
     this.markDirty('paper');
   }
@@ -162,7 +162,7 @@ export class Editor {
     const c = this.ctx.live;
     this.applyView(c);
     const a = this.action;
-    if (a?.kind === 'ink') drawStroke(c, a.stroke, a.pred.length ? a.stroke.pts.concat(a.pred) : a.stroke.pts);
+    if (a?.kind === 'ink') drawStroke(c, a.stroke, a.pred.length ? a.stroke.pts.concat(a.pred) : a.stroke.pts, this.minW());
   }
   renderOverlay() {
     const c = this.ctx.overlay, z = this.view.z;
@@ -265,6 +265,8 @@ export class Editor {
     this.lastP = p;
     return clamp(Math.pow(p, 0.8), 0.05, 1);
   }
+  // Ink is never thinner than about 1.7 screen pixels, however far the page is zoomed out (phones).
+  minW() { return 1.7 / Math.max(0.05, this.view.z); }
   eraserR() { return Math.max(9, 13 / this.view.z); }
 
   startAction(e) {

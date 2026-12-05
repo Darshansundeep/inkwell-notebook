@@ -142,7 +142,7 @@ export const POST = handle(async request => {
   }
   if (action === 'invite_create') {
     const code = (String(b.code || '').trim() || crypto.randomBytes(4).toString('hex')).toUpperCase().replace(/[^A-Z0-9-]/g, '');
-    const days = +b.expires_days || 0;
+    const days = Math.max(0, +b.expires_days || 0);
     const [row] = await db('invites', { method: 'POST', prefer: 'return=representation', body: {
       code, note: String(b.note || '').slice(0, 120), max_uses: Math.max(1, Math.min(1000, +b.max_uses || 1)),
       expires_at: days ? new Date(Date.now() + days * DAY).toISOString() : null,
@@ -217,8 +217,8 @@ export const POST = handle(async request => {
     if (!p) throw new HttpError(404, 'Unknown model.');
     const key = decrypt(p.api_key_enc), t0 = Date.now();
     const res = p.type === 'anthropic'
-      ? await fetch(p.base_url.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: p.model, max_tokens: 20, messages: [{ role: 'user', content: 'Say: ready' }] }) })
-      : await fetch(p.base_url.replace(/\/+$/, '') + '/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model: p.model, max_tokens: 20, messages: [{ role: 'user', content: 'Say: ready' }] }) });
+      ? await fetch(p.base_url.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/messages', { method: 'POST', signal: AbortSignal.timeout(30000), headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: p.model, max_tokens: 20, messages: [{ role: 'user', content: 'Say: ready' }] }) })
+      : await fetch(p.base_url.replace(/\/+$/, '') + '/chat/completions', { method: 'POST', signal: AbortSignal.timeout(30000), headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ model: p.model, max_tokens: 20, messages: [{ role: 'user', content: 'Say: ready' }] }) });
     const text = await res.text();
     return json({ ok: res.ok, ms: Date.now() - t0, status: res.status, detail: res.ok ? 'Model answered.' : text.slice(0, 300) });
   }

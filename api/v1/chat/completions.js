@@ -14,7 +14,7 @@ export const POST = handle(async request => {
   const passOk = profile.role === 'admin' || validPass(request.headers.get('x-inkwell-pass'), profile.id);
   const kind = (asked === 'helper' || asked === 'check' || asked === 'review') && passOk ? asked : 'answer';
   const [quota, used] = await Promise.all([quotaFor(profile), usedToday(profile.id, kind)]);
-  if (kind === 'answer' && used >= quota) throw new HttpError(429, `You've used all ${quota} answer${quota === 1 ? '' : 's'} for today. Come back tomorrow for more!`);
+  if (kind === 'answer' && used >= quota) throw new HttpError(429, quota === 0 ? 'Answers are paused for your account today. Please ask a grown-up or the Inkwell admin.' : quota === 1 ? "You've used today's answer. Come back tomorrow for more!" : `You've used all ${quota} answers for today. Come back tomorrow for more!`);
   if (kind !== 'answer' && used >= quota + 5) throw new HttpError(429, 'Too many requests today. Please try again tomorrow.');
 
   const body = await readJSON(request);
@@ -49,30 +49,40 @@ export const POST = handle(async request => {
   // Try models in routing order. A model that is rate limited rests; one that is slow to start is skipped
   // (nothing has reached the learner yet, so switching is invisible).
   let lastError = '';
+  const failed = p => db('usage', { method: 'POST', body: { user_id: profile.id, provider_id: p.id, model: p.model, ok: false, kind } }).catch(() => {});   // shows in the model's health
   for (const p of candidates) {
     const [load] = await db('provider_load', { method: 'POST', prefer: 'return=representation', body: { provider_id: p.id } }).catch(() => [null]);
     const done = () => load && db(`provider_load?id=eq.${q(load.id)}`, { method: 'DELETE' }).catch(() => {});
     const t0 = Date.now(), ctrl = new AbortController(), last = p === candidates.at(-1);
     // Covers connecting AND the first words. The last model left is never cut off for being slow: a slow
     // answer is better than none (it still has a generous limit).
-    const slow = setTimeout(() => ctrl.abort(), last ? 120000 : FIRST_REPLY_MS);
+    const slow = setTimeout(() => ctrl.abort(), last ? 55000 : FIRST_REPLY_MS);   // the app itself gives up at 60 s
     try {
       const upstream = await callProvider(p, body, ctrl.signal);
       if (!upstream.ok) {
         clearTimeout(slow);
         lastError = `${p.name}: ${upstream.status} ${(await upstream.text()).slice(0, 200)}`;
         if ([429, 503, 529].includes(upstream.status)) await rest(p, +upstream.headers.get('retry-after') || 60);
-        done(); console.warn('provider failed', lastError); continue;
+        failed(p); done(); console.warn('provider failed', lastError); continue;
       }
-      const reader = upstream.body.getReader();
-      const first = await reader.read();
+      // Wait for the first WORDS (or thinking), not just the first bytes: many engines send an empty
+      // "role" message at once, which must not count as answering.
+      const reader = upstream.body.getReader(), first = [], dec0 = new TextDecoder();
+      let seen = '';
+      for (;;) {
+        const r = await reader.read();
+        first.push(r);
+        if (r.done) break;
+        seen += dec0.decode(r.value, { stream: true });
+        if (/"content":\s*"[^"]|"reasoning(_content)?":\s*"[^"]|"text_delta"|"thinking_delta"|"error"|\[DONE\]/.test(seen) || seen.length > 200000) break;
+      }
       clearTimeout(slow);
       return streamBack(p, { reader, first }, profile, kind, { done, firstMs: Date.now() - t0, promptChars: JSON.stringify(body.messages || []).length });
     } catch (e) {
       clearTimeout(slow);
       if (ctrl.signal.aborted) { lastError = `${p.name}: no reply in time`; if (!last) await rest(p, 30); }
       else lastError = `${p.name}: ${e.message}`;
-      done(); console.warn('provider failed', lastError);
+      failed(p); done(); console.warn('provider failed', lastError);
     }
   }
   await db('usage', { method: 'POST', body: { user_id: profile.id, model: 'none', ok: false, kind } });
@@ -170,12 +180,15 @@ function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () 
   const stream = new ReadableStream({
     cancel() { gone = true; },
     async start(controller) {
-      let buf = '', ok = true, chars = 0, pending = first;
+      let buf = '', ok = true, chars = 0;
+      const queued = Array.isArray(first) ? [...first] : first ? [first] : [];
+      const IDLE = 45000;   // a model that goes quiet mid-answer is stopped, never left hanging
+      const next = () => queued.length ? Promise.resolve(queued.shift())
+        : Promise.race([reader.read(), new Promise((_, no) => setTimeout(() => no(new Error('idle')), IDLE))]);
       try {
         for (;;) {
           if (gone) { reader.cancel().catch(() => {}); break; } // stop the model too: nobody is listening
-          const { value, done: end } = pending || await reader.read();
-          pending = null;
+          const { value, done: end } = await next();
           if (end) break;
           buf += dec.decode(value, { stream: true });
           let i;

@@ -46,7 +46,8 @@ export function makeStroke(tool, color, size, pts, extra = {}) {
   return s;
 }
 
-export function drawStroke(ctx, s, pts = s.pts) {
+// minW: the thinnest a line may be, in page units (so ink stays readable on a small, zoomed-out screen).
+export function drawStroke(ctx, s, pts = s.pts, minW = 0) {
   const t = TOOLS[s.tool] || TOOLS.pen;
   const n = pts.length / 3 | 0;
   if (!n) return;
@@ -55,13 +56,13 @@ export function drawStroke(ctx, s, pts = s.pts) {
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.globalAlpha = t.alpha;
   if (n === 1) {
-    const w = t.flat ? s.size * t.k : s.size * t.width(pts[2]);
+    const w = Math.max(minW, t.flat ? s.size * t.k : s.size * t.width(pts[2]));
     ctx.beginPath(); ctx.arc(pts[0], pts[1], w / 2, 0, Math.PI * 2); ctx.fill();
     ctx.restore(); return;
   }
   ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
   if (t.flat) {
-    ctx.lineWidth = s.size * t.k;
+    ctx.lineWidth = Math.max(minW, s.size * t.k);
     for (let i = 1; i < n; i++) {
       const x = pts[i * 3], y = pts[i * 3 + 1];
       if (i < n - 1) ctx.quadraticCurveTo(x, y, (x + pts[i * 3 + 3]) / 2, (y + pts[i * 3 + 4]) / 2);
@@ -73,7 +74,7 @@ export function drawStroke(ctx, s, pts = s.pts) {
     let curW = -1, lx = pts[0], ly = pts[1];
     for (let i = 1; i < n; i++) {
       const x = pts[i * 3], y = pts[i * 3 + 1];
-      const w = Math.round(s.size * t.width(pts[i * 3 + 2]) * 4) / 4;
+      const w = Math.max(minW, Math.round(s.size * t.width(pts[i * 3 + 2]) * 4) / 4);
       if (w !== curW) {
         if (curW > 0) { ctx.lineWidth = curW; ctx.stroke(); ctx.beginPath(); ctx.moveTo(lx, ly); }
         curW = w;
@@ -87,12 +88,12 @@ export function drawStroke(ctx, s, pts = s.pts) {
 }
 
 // Draws a list of strokes, highlighters first so they sit under the ink.
-export function drawStrokes(ctx, strokes, clip) {
+export function drawStrokes(ctx, strokes, clip, minW = 0) {
   for (const pass of [true, false]) {
     for (const s of strokes) {
       if (!!TOOLS[s.tool]?.under !== pass) continue;
       if (clip && (s.b[2] < clip[0] || s.b[0] > clip[2] || s.b[3] < clip[1] || s.b[1] > clip[3])) continue;
-      drawStroke(ctx, s);
+      drawStroke(ctx, s, s.pts, minW);
     }
   }
 }

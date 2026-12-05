@@ -9,7 +9,7 @@ import { settings, rand } from './util.js';
 import { learnlog } from './learnlog.js';
 import { streamText, PartParser, explainFetchError, SYSTEM_PROMPT } from './providers.js';
 import { checkDiagram, checkSketch, diagramImage } from './verify.js';
-import { sceneFor, scenePart, SCENES } from './scenes.js';
+import { sceneFor, scenePart, sceneFits, SCENES } from './scenes.js';
 
 const RIGHT = PAGE_W - 96;
 const BOTTOM = PAGE_H - 84;
@@ -40,6 +40,17 @@ const snap = (s, y) => s.g.top + Math.max(0, Math.ceil((y - s.g.top) / s.g.step)
 // the AI could not draw one in time: nested rings for layers, a top-to-bottom chain for steps, otherwise
 // a mind map. It never needs the network, so every lesson section always has a visual.
 // The named items a lesson section lists ("1. Crust - the thin rocky skin", "Topsoil: dark and rich").
+// What a learner is told when the model fails: plain words, never the server's raw error text.
+function learnerError(provider, e) {
+  const m = String(e?.message || ''), code = +(m.match(/^(\d{3})\b/) || [])[1] || +(m.match(/\b(4\d\d|5\d\d)\b/) || [])[1];
+  if (provider?.id === 'inkwell' && /limit|today/i.test(m) && code === 429) return m.replace(/^\d{3}:\s*/, '');   // daily limit messages are written for learners
+  if (code === 429) return 'The tutor is very busy right now. Please try again in a minute.';
+  if (code >= 500 || code === 502 || code === 503) return 'The tutor could not answer just now. Please try again in a moment.';
+  if (code === 401 || code === 403) return 'The tutor is not available right now. Please tell a grown-up or the Inkwell admin.';
+  if (e instanceof TypeError || /fetch|network/i.test(m)) return 'No connection to the tutor. Check the internet and try again.';
+  return 'Something went wrong. Please try again.';
+}
+
 export function listItems(sec) {
   const textOf = p => String(p.text || p.title || '');
   const items = [];
@@ -99,7 +110,16 @@ export function localVisual(sec, topic) {
     return { type: 'diagram', kind: 'mindmap', center: title, branches: items.slice(0, 6).map(l => ({ label: l })), local: true };
   }
   // No list: the key ideas, one per sentence, around the topic.
-  const ideas = all.split(/(?<=[.!?])\s+/).map(x => x.replace(/[.!?]+$/, '').split(/\s+/).slice(0, 5).join(' ')).filter(x => x.length > 6).slice(0, 4);
+  const STOP = /^(a|an|the|and|or|of|to|in|on|with|for|by|at|from|as|is|are|was|were|it|its|that|this|which|so|but|be|can|will|into|onto|than|then)$/i;
+  const tidy = sentence => {
+    let w = sentence.replace(/[.!?]+$/, '').replace(/^(so|and|but|then|also|now|first|next|finally),?\s+/i, '').split(/\s+/).filter(Boolean);
+    if (w.length > 6) w = w.slice(0, 6);
+    while (w.length > 2 && STOP.test(w.at(-1).replace(/\W/g, ''))) w.pop();          // never end on "with", "the"...
+    const t = w.join(' ').replace(/[,;:]$/, '');
+    return t.replace(/^./, c => c.toUpperCase());
+  };
+  const body = sec.parts.filter(p => /^(text|bullet|step)$/i.test(String(p.type || ''))).map(textOf).join(' ');
+  const ideas = body.split(/(?<=[.!?])\s+/).map(tidy).filter(x => x.split(' ').length >= 2 && x.length > 6).slice(0, 4);
   return ideas.length >= 2 ? { type: 'diagram', kind: 'mindmap', center: title, branches: ideas.map(l => ({ label: l })), local: true } : null;
 }
 
@@ -146,6 +166,7 @@ export class MagicWriter {
 
   async ask({ question, image, anchorY, quiet, parts: given, fresh, request, inkLines, interrupt, resume }) {
     if (this.session) return;
+    if (!given && !resume && !interrupt) this.app.notePendingAsk?.({ q: question || '', handwritten: !question && !!image, request: request || '' });
     const ed = this.editor;
     ed.clearSelection();
     const hand = await loadHand(settings.get('font'));
@@ -163,7 +184,9 @@ export class MagicWriter {
     s.ready = new Promise(r => { s.readyDone = r; });
 
     // Where the answer starts: below the question (or below everything on the page).
-    const bottom = fresh ? 0 : (anchorY ?? ed.contentBottom());
+    // A reply never starts above writing already on the page (an answer written beside the diagram must not
+    // put the reply on top of the lesson): it goes below everything, or onto a new page.
+    const bottom = fresh ? 0 : Math.max(anchorY ?? 0, ed.contentBottom());
     const forceFresh = fresh && ed.contentBottom() > 0;
     const startY = bottom ? bottom + base.step * 0.9 : null;
 
@@ -208,7 +231,7 @@ export class MagicWriter {
     } catch (e) {
       clearTimeout(s.watchdog);
       if (s.timedOut) this.app.toast('The AI is taking too long to answer. Please try again in a moment.', 8000);
-      else if (!s.ctrl.signal.aborted) this.app.toast(provider ? explainFetchError(provider, e) : e.message, 9000);
+      else if (!s.ctrl.signal.aborted) this.app.toast(learnerError(provider, e), 9000);
     }
     if (this.session !== s) return; // stopped while thinking
 
@@ -217,32 +240,33 @@ export class MagicWriter {
       if (t === 'question' && !s.question) s.question = String(p.text || '').slice(0, 300);
       if (t === 'memory') memories.add(p.note || p.text, 'ai');
     }
+    // A scene option named "type" (e.g. "type":"bacteria") overwrites the part's own "type":"diagram".
+    for (const p of parts) if ((p.scene || /^(scene|template)$/i.test(String(p.kind || ''))) && String(p.type || '').toLowerCase() !== 'diagram') { if (p.type) p.variant = p.type; p.type = 'diagram'; }
+    const head = parts.find(p => /^(heading|title)$/i.test(String(p.type || '')));
+    const lessonSubject = String(head?.subject || this.app.lesson()?.subject || '');
+    const lessonTopic = `${head?.topic || ''} ${head?.text || ''} ${s.question || ''}`;
     // Fact check (in parallel with the diagram work): a second AI reads the lesson for mistakes and
     // anything unsuitable for the learner's age, and its corrections are applied before writing.
     const factCheck = !given && provider && !s.interrupt && !['hint', 'review', 'drawing'].includes(s.request) && parts.some(p => /heading|title|section/i.test(p.type || ''))
       ? this.factCheck(provider, parts, s).catch(() => null) : null;
     // Real textbook diagrams are fetched (and converted) before the page is planned.
     const isDiagram = p => String(p.type || '').toLowerCase() === 'diagram' || (p.kind && !p.type);
-    // A textbook-picture request for a topic that has a scene uses the scene: instant, and every label
-    // points at the right part. Scenes the AI named that don't exist are mapped by topic too.
+    // A textbook-picture request (or a scene) for a TOPIC that has a scene uses the scene: instant, and every
+    // label points at the right part. Chosen from the topic only (never words in the explanation), only in
+    // subjects that have scenes, and only when the scene really has the parts the lesson asked for.
     for (const p of parts.filter(isDiagram)) {
       const kind = String(p.kind || '').toLowerCase();
-      if (kind === 'scene' && SCENES[p.scene]) continue;
       if (!/^(real|textbook|photo|scene|template)$/i.test(kind)) continue;
-      const name = sceneFor(`${p.scene || ''} ${p.search || ''} ${p.topic || ''} ${p.query || ''}`) || (kind === 'scene' ? sceneFor(s.question) : null);
-      if (!name) continue;
-      // List scenes need the lesson's own items: the AI's labels (in order), else the lesson's list.
       const labels = (p.labels || []).map(l => typeof l === 'string' ? l : l?.text).filter(Boolean);
-      const lesson = { title: '', parts };
-      let so = {};
-      if (name === 'layers') {
-        const layers = p.layers || (labels.length >= 2 ? labels : sceneOptions(name, lesson, '')?.layers);
-        so = layers ? { layers } : null;
-      } else if (name === 'food_chain') {
-        const organisms = p.organisms || (labels.length >= 2 ? labels : sceneOptions(name, lesson, parts.map(x => x.text || '').join(' '))?.organisms);
-        so = organisms ? { organisms } : null;
+      const explicit = /^(scene|template)$/i.test(kind) && SCENES[p.scene];
+      const name = explicit ? p.scene : sceneFor(`${p.scene || ''} ${p.search || ''} ${p.topic || ''} ${p.query || ''}`, { subject: lessonSubject })
+        || (/^(scene|template)$/i.test(kind) ? sceneFor(lessonTopic, { subject: lessonSubject }) : null);
+      const so = name && this.sceneList(name, p, labels, parts, !!explicit);
+      if (!name || !so || !sceneFits(name, labels, { ...p, ...so })) {
+        if (/^(scene|template)$/i.test(kind)) p.kind = 'none';   // a scene that can't show this: the backup picture is drawn instead
+        continue;
       }
-      if (!so) continue;
+      if (explicit && !Object.keys(so).length) continue;
       const sp = scenePart(name, '', { ...p, ...so, labels: p.labels }); for (const k of Object.keys(p)) delete p[k]; Object.assign(p, sp);
     }
     const reals = parts.filter(p => isDiagram(p) && /^(real|textbook|photo)$/i.test(String(p.kind || '')));
@@ -282,9 +306,9 @@ export class MagicWriter {
           const old = sec.parts.find(p => isDiagram(p));
           const text = sec.parts.filter(p => /heading|title|section|text|bullet|step/i.test(p.type || '')).map(p => p.text || p.title || '').join(' ').slice(0, 900);
           let d = null;
-          const sn = sceneFor(`${sec.title || ''} ${old?.search || old?.topic || ''}`) || sceneFor(text) || (sections(parts).length === 1 ? sceneFor(s.question) : null);
+          const sn = sceneFor(`${sec.title || ''} ${old?.search || old?.topic || ''}`, { subject: lessonSubject }) || (sections(parts).length === 1 ? sceneFor(lessonTopic, { subject: lessonSubject }) : null);
           const so = sn && sceneOptions(sn, sec, text);
-          if (so) { const sp = scenePart(sn, text, { ...so, ...(old?.labels ? { labels: old.labels } : {}) }); if (renders(sp)) d = sp; }
+          if (so && sceneFits(sn, old?.labels, so)) { const sp = scenePart(sn, text, { ...so, ...(old?.labels ? { labels: old.labels } : {}) }); if (renders(sp)) d = sp; }
           const fbSec = sec.parts.some(p => /^(feedback|verdict)$/i.test(String(p.type || '')));
           if (!d) try { d = await this.visualFor(provider, { topic: sec.title || (fbSec ? this.app.lesson()?.topic || this.app.lesson()?.check : '') || s.question, text, labels: old?.labels, real: old && old.search }, s, renders); } catch { /* the local picture follows */ }
           if (!d) { const l = localVisual(sec, s.question); if (l && renders(l)) d = l; }
@@ -518,7 +542,8 @@ Read their writing in that context and decide:
         learnlog.add({ kind: 'lesson', topic, subject, next, kinds: L.kinds, question: s.question || '', ...where });
       } else if (t === 'check' || t === 'quiz') {
         const check = String(p.text || p.question || '').slice(0, 300);
-        if (check) { L.check = check; L.awaiting = true; L.awaitingChoice = false; L.hints = 0; L.trace = null; changed = true; }
+        // pending: planned but not on the page yet; it only counts as waiting once it is written.
+        if (check) { L.check = check; L.awaiting = true; L.pending = true; L.awaitingChoice = false; L.hints = 0; L.trace = null; changed = true; }
       } else if (t === 'hint') {
         L.hints = Math.min(3, (L.hints || 0) + 1); changed = true;
       } else if (t === 'choice') {
@@ -603,6 +628,7 @@ Read their writing in that context and decide:
   }
   // A small grey note at a fixed place on the page.
   note(s, text, x, y, align) {
+    text = s.hand.normalize ? s.hand.normalize(text) : text;   // arrows and "…" become characters the font has
     const sc = s.hand.scale(s.g.xh * 0.78), w = s.hand.measure(text, sc);
     for (const st of s.hand.line(text, align === 'right' ? x - w : x, y, sc)) this.enqueue(s, st, { color: this.ink(s, 'grey'), size: 1.6 });
   }
@@ -667,7 +693,7 @@ Read their writing in that context and decide:
       const low = ' ' + text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ') + ' ';
       let n = 0;
       for (const a of s.anchors) {
-        if (a.used || n >= 3) continue;
+        if (a.used || n >= 8) continue;   // every part the sentence names lights up ("Mercury, Venus, Earth and Mars")
         const name = a.text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
         if (name.length > 2 && (low.includes(' ' + name + ' ') || low.includes(' ' + name + 's ') || low.includes(' ' + name.replace(/s$/, '') + ' '))) { s.queue.push({ type: 'glow', x: a.x, y: a.y, text: a.text }); a.used = true; n++; }
       }
@@ -943,7 +969,7 @@ Read their writing in that context and decide:
           return;
         }
         if (next.type === 'say') { this.app.narrate(next.text); continue; }
-        if (next.type === 'part') { s.partNow = next.part; continue; }
+        if (next.type === 'part') { s.partNow = next.part; this.partStarted(s, next.part); continue; }
         if (next.type === 'glow') { this.glow(s, next); continue; }
         if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } continue; }
         if (next.type === 'pause') {
@@ -991,7 +1017,7 @@ Read their writing in that context and decide:
         return;
       }
       if (next.type === 'say') this.app.narrate(next.text);
-      else if (next.type === 'part') s.partNow = next.part;
+      else if (next.type === 'part') { s.partNow = next.part; this.partStarted(s, next.part); }
       else if (next.type === 'glow') this.glow(s, next);
       else if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } }
       else if (next.type === 'pause') { s.pauseLeft = next.ms * s.pace.pause; return; }
@@ -1005,6 +1031,7 @@ Read their writing in that context and decide:
   }
 
   commit(s, c) {
+    s.wrote = (s.wrote || 0) + 1;   // something of the answer is on the page
     const P = c.pts, n = P.length / 2, pts = [];
     for (let i = 0; i < n; i++) {
       const t = n > 1 ? i / (n - 1) : 0.5;
@@ -1071,6 +1098,12 @@ Read their writing in that context and decide:
     const s = this.session;
     if (!s) return;
     this.session = null;
+    this.app.notePendingAsk?.(null);
+    // Nothing of the answer was written (an error, a timeout, an empty reply, Stop before any words): the
+    // learner's writing still counts as their question or answer, so tapping again resends it.
+    if (!s.wrote && !s.resume) this.app.askFailed?.();
+    const L0 = this.app.lesson();
+    if (L0?.pending) this.app.setLesson({ ...L0, pending: false });   // everything planned has been written
     s.readyDone?.();
     this.editor.aiDraw = null;
     this.editor.markDirty('ai');
@@ -1085,7 +1118,6 @@ Read their writing in that context and decide:
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
     }
     this.app.aiStatus(null);
-    if (s.realUsed?.length && s.page) { s.page.diagrams = [...(s.page.diagrams || []), ...s.realUsed].slice(-6); this.app.queueSave?.(s.page); }
     if (s.page?.glows?.length) this.app.queueSave?.(s.page);
     if (s.deeper && !s.silent) this.app.offerDeeper?.(s.deeper);
     if (s.page?.glows?.length && !s.silent) this.app.offerReplay?.(s.page);
@@ -1095,7 +1127,37 @@ Read their writing in that context and decide:
     else if (s.raw && s.request !== 'drawing') this.app.offerFeedback?.(s.question || 'the handwritten question');
   }
 
+  // The list a list scene needs (which layers / which living things), or null if the lesson gives none.
+  // Labels count as the list only when the AI chose that scene itself (an atmosphere lesson labelling its
+  // layers); for a textbook-picture request the labels may be other parts (a sweat gland is not a layer).
+  sceneList(name, p, labels, parts, explicit) {
+    const lesson = { title: '', parts };
+    if (name === 'layers') {
+      const layers = (Array.isArray(p.layers) && p.layers.length >= 2 && p.layers) || sceneOptions(name, lesson, '')?.layers || (explicit && labels.length >= 2 && labels.length <= 7 ? labels : null);
+      return layers ? { layers } : null;
+    }
+    if (name === 'food_chain') {
+      const organisms = (Array.isArray(p.organisms) && p.organisms.length >= 2 && p.organisms) || sceneOptions(name, lesson, parts.map(x => x.text || '').join(' '))?.organisms || (explicit && labels.length >= 2 ? labels : null);
+      return organisms ? { organisms } : null;
+    }
+    return {};
+  }
+
   get paused() { return !!this.session?.paused; }
+
+  // A "Your turn" question is being written now: from here on it really is waiting for an answer.
+  partStarted(s, part) {
+    // Every picture is recorded on the page it is drawn on, so "Something's wrong" can report it.
+    const kind = String(part?.kind || '').toLowerCase();
+    if (s?.page && (String(part?.type || '').toLowerCase() === 'diagram' || part?.scene) && kind && kind !== 'none') {
+      const what = part.scene ? `textbook scene: ${part.scene}` : part._real ? `textbook picture: ${part._real.source?.title || ''}` : `${kind}${part._check != null ? ` (AI drawing, check: ${part._check})` : ''}`;
+      s.page.diagrams = [...(s.page.diagrams || []), { search: String(part.scene || part.search || part.topic || this.app.lesson()?.topic || ''), source: what, real: !!part._real }].slice(-6);
+      this.app.queueSave?.(s.page);
+    }
+    if (!/^(check|quiz)$/i.test(String(part?.type || ''))) return;
+    const L = this.app.lesson();
+    if (L?.pending) this.app.setLesson({ ...L, pending: false });
+  }
 
   // The lesson state records a "Your turn" question (or a check-in choice) as soon as the answer is
   // planned. If the answer stops before that part is written, forget it again.

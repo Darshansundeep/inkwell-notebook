@@ -837,3 +837,17 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
 .home-card .home-sum { display: block; margin-top: 6px; font-size: 14px; line-height: 1.4; opacity: .9; }
 .home-card .home-sum.wait { font-weight: 600; }
 @media (max-width: 600px) { .home-card.wide { grid-column: auto; } }
+
+/* after-lesson stack (replay, Go deeper, How was that?): one column, never overlapping, never off-screen */
+.after-bar { position: absolute; z-index: 4; left: 24px; bottom: calc(24px + var(--safe-bottom)); display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  max-width: calc(100% - 48px - 260px); pointer-events: none; }
+.after-bar > * { position: static !important; transform: none !important; top: auto !important; bottom: auto !important; left: auto !important; right: auto !important; pointer-events: auto; max-width: 100%; }
+.after-bar > .hidden { display: none !important; }
+.after-bar #feedback { flex-wrap: wrap; white-space: normal; row-gap: 6px; }
+#editor.drawing ~ .after-bar, #editor.drawing .after-bar { display: none; }
+@media (max-width: 600px) {
+  .after-bar { left: 12px; right: 12px; max-width: none; bottom: calc(150px + var(--safe-bottom)); align-items: stretch; }
+  .after-bar #feedback { border-radius: 18px; justify-content: center; padding: 8px 10px; }
+  .after-bar #feedback > span { width: 100%; text-align: center; }
+  .after-bar .deeper-btn { justify-content: center; }
+}

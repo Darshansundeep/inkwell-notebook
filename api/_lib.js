@@ -114,7 +114,7 @@ export const startOfTodayUTC = () => { const d = new Date(); d.setUTCHours(0, 0,
 export async function quotaFor(profile) {
   if (profile.daily_quota != null) return profile.daily_quota;
   const s = await getSettings();
-  return +s.default_daily_quota || 15;
+  return s.default_daily_quota === 0 || s.default_daily_quota === '0' ? 0 : (+s.default_daily_quota || 15);
 }
 export const usedToday = (userId, kind = 'answer') => dbCount(`usage?user_id=eq.${q(userId)}&ok=eq.true&kind=eq.${kind}&at=gte.${q(startOfTodayUTC())}&select=id`);
 

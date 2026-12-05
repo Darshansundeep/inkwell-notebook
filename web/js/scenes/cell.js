@@ -96,7 +96,7 @@ function bacteria() {
 const textOf = d => [d.type, d.cell, d.title, d.topic, d.text, d.caption, d.question, ...(Array.isArray(d.labels) ? d.labels.map(l => (typeof l === 'string' ? l : l?.text)) : [])]
   .filter(v => typeof v === 'string').join(' ').toLowerCase();
 function pickType(d) {
-  const t = String(d.type || d.cell || '').toLowerCase();
+  const t = String(d.cell || d.variant || (d.type !== 'diagram' ? d.type : '') || '').toLowerCase();
   if (/bacteri|prokaryot/.test(t)) return 'bacteria';
   if (/plant/.test(t)) return 'plant';
   if (/animal|human/.test(t)) return 'animal';
@@ -109,7 +109,7 @@ function pickType(d) {
 export default {
   name: 'cell',
   title: 'Cells (animal, plant, bacterial)',
-  match: /^(?!.*\b(electric|electrical|battery|batteries|solar|fuel|dry|circuits?|atoms?|atomic|spreadsheet|excel|phone)\b).*\b(cells?|organelles?|nucle(us|i)|nucleolus|mitochondri(a|on|al)|chloroplasts?|ribosomes?|cytoplasm|vacuoles?|golgi|endoplasmic reticulum|bacteri(a|um|al)|prokaryot\w*|eukaryot\w*|plasmids?)\b/is,
+  match: /^(?!.*\b(electric|electrical|battery|batteries|solar|fuel|dry|circuits?|atoms?|atomic|spreadsheet|excel|phones?|mobile|prison|jail|towers?)\b).*\b(cells?|organelles?|nucle(us|i)|nucleolus|mitochondri(a|on|al)|chloroplasts?|ribosomes?|cytoplasm|vacuoles?|golgi|endoplasmic reticulum|bacteri(a|um|al)|prokaryot\w*|eukaryot\w*|plasmids?)\b/is,
   parts: ['Cell membrane', 'Cell wall', 'Nucleus', 'Nucleolus', 'Cytoplasm', 'Mitochondrion', 'Ribosomes', 'Vacuole', 'Chloroplast',
     'Endoplasmic reticulum', 'Golgi apparatus', 'Flagellum', 'Plasmid', 'DNA'],
   synonyms: {
@@ -121,7 +121,7 @@ export default {
     'DNA': ['nucleoid', 'chromosomal dna', 'loop of dna', 'genetic material', 'chromosome'],
   },
   labels: ['Cell membrane', 'Cytoplasm', 'Nucleus', 'Nucleolus', 'Mitochondrion', 'Ribosomes', 'Endoplasmic reticulum', 'Golgi apparatus'],
-  options: '{"type":"animal"|"plant"|"bacteria"}',
+  options: '{"cell":"animal"|"plant"|"bacteria"}',
   build(d = {}) {
     const type = pickType(d || {});
     return type === 'plant' ? plant() : type === 'bacteria' ? bacteria() : animal();

@@ -4,7 +4,7 @@ import { account } from './account.js';
 import { APP_VERSION } from './version.js';
 import { profile, memories, LEVELS, STYLES, levelForAge, setRecordDigest } from './profile.js';
 import { sync } from './sync.js';
-import { store } from './store.js';
+import { store, useDatabase } from './store.js';
 import { Editor } from './editor.js';
 import { MagicWriter } from './ai.js';
 import { loadHand } from './handwriting.js';
@@ -136,6 +136,7 @@ window.addEventListener('pagehide', () => flushSave());
 // ---------------------------------------------------------------- library
 
 async function showLibrary() {
+  cancelDesign();
   writer.stop();
   draw.stop();
   editor.clearSelection();
@@ -234,6 +235,7 @@ async function createNotebook(title, template) {
 async function openNotebook(id) {
   const nb = await store.getNotebook(id);
   if (!nb) return showLibrary();
+  settleInterrupted(nb);
   app.nb = nb;
   app.pages = new Map();
   localStorage.setItem('inkwell.last', id);
@@ -247,6 +249,14 @@ async function openNotebook(id) {
   renderGoal(); renderTimer();
   setTimeout(maybeOfferReview, 1500);
   await goToPage(Math.min(nb.lastPage || 0, nb.pageIds.length - 1));
+  // An answer that was cut off (reload, app closed): offer to ask the same question again.
+  const pend = nb.pendingAsk;
+  if (pend && !writer.busy && Date.now() - pend.at < 7 * 864e5) {
+    delete nb.pendingAsk; store.putNotebook(nb);
+    if (pend.q) showPop({ title: 'Your last question was cut off', text: `"${pend.q.slice(0, 120)}"`, ttl: 20000,
+      actions: [{ label: 'Ask it again', primary: true, run: () => runAsk({ question: pend.q, anchorY: editor.contentBottom() }) }, { label: 'Not now' }] });
+    else if (pend.handwritten) toast('Your last question was cut off before the answer was written. Tap Teach me to ask it again.', 7000);
+  }
   if (profile.get()) setTimeout(startTour, 700); // first time in a notebook: a short tour (once)
 }
 
@@ -329,12 +339,25 @@ app.saveTurn = turn => {
 app.lesson = () => app.nb?.lesson || null;
 app.setLesson = l => {
   if (!app.nb) return;
-  const before = app.nb.lesson?.topic;
-  if (before && l.topic && before.toLowerCase() !== l.topic.toLowerCase()) resetSession(); // new topic, fresh clock
   app.nb.lesson = { ...l, at: Date.now() };
   store.putNotebook(app.nb);
   updateStartLabel();
 };
+
+// The learner's question is kept until its answer is finished, so an answer cut off by a reload or the
+// app closing can be asked again. A "Your turn" question planned but never written is not waiting.
+app.notePendingAsk = ask => {
+  if (!app.nb) return;
+  if (ask) app.nb.pendingAsk = { ...ask, at: Date.now() }; else if (!app.nb.pendingAsk) return; else delete app.nb.pendingAsk;
+  store.putNotebook(app.nb);
+};
+function settleInterrupted(nb) {
+  if (!nb || writer.busy) return false;
+  let changed = false;
+  if (nb.lesson?.pending) { nb.lesson = { ...nb.lesson, awaiting: false, check: '', pending: false }; changed = true; }
+  if (changed) store.putNotebook(nb);
+  return changed;
+}
 
 // The main button says "Check answer" when a "Your turn" question is waiting for an answer, else "Teach me".
 function updateStartLabel() {
@@ -379,6 +402,10 @@ app.realDiagram = async (query, want = []) => {
 };
 
 // A lesson picture came from a weaker source: counted per topic for the admin's "needs a better picture" list.
+// After a lesson: "Show me again", "Go deeper" and "How was that?" share one stack, so they never cover each
+// other (top to bottom: replay, deeper, feedback).
+{ const bar = document.getElementById('after-bar'); for (const id of ['replay-btn', 'deeper-btn', 'feedback']) { const el = document.getElementById(id); if (el && bar) bar.append(el); } }
+
 app.reportGap = async (topic, source, note = '') => {
   if (!account.hosted || !topic) return;
   fetch('/api/gap', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' }, body: JSON.stringify({ topic, source, note }) }).catch(() => {});
@@ -672,6 +699,7 @@ function checkVision() {
 // ---------------------------------------------------------------- Start: read the handwritten question
 
 async function runAsk(opts) {
+  cancelDesign();
   for (const id of ['#deeper-btn', '#replay-btn', '#hint-card']) if (opts?.request !== 'hint' || id !== '#hint-card') $(id).classList.add('hidden');
   if (writer.busy) writer.stop(); // a new question interrupts; the conversation so far is kept
   if (account.hosted) {
@@ -679,9 +707,10 @@ async function runAsk(opts) {
   } else if (!currentProvider()) { toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   $('#feedback').classList.add('hidden');
   $('#choice-bar').classList.add('hidden');
-  if (app.nb) app.nb.lastAskAt = Date.now();
+  if (app.nb) { app.prevAskAt = app.nb.lastAskAt; app.nb.lastAskAt = Date.now(); }
   writer.ask(opts);
 }
+app.askFailed = () => { if (app.nb && 'prevAskAt' in app) app.nb.lastAskAt = app.prevAskAt; };
 
 // The question is what the learner wrote since they last tapped Start (or the lasso selection).
 // Works even if they wrote while the AI was still writing.
@@ -725,7 +754,7 @@ function openTypeDialog() {
   setTimeout(() => $('#type-q').focus(), 60);
 }
 $('#ai-skip').onclick = () => writer.skip();
-$('#ai-stop').onclick = () => writer.stop();
+$('#ai-stop').onclick = () => { cancelDesign(); writer.stop(); };
 
 // ---------------------------------------------------------------- export
 
@@ -1626,7 +1655,7 @@ function openReport() {
     if (!account.hosted) { toast('Thank you. (Reports are collected on the hosted Inkwell.)'); return; }
     try {
       const r = await fetch('/api/report', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ kind, note: $('#report-note').value.trim(), question: turn.q || '', answer: turn.a || '', topic: app.lesson()?.topic || '', diagram: (kind === 'picture' || kind === 'label') ? dia?.search : null, source: dia?.source }) });
+        body: JSON.stringify({ kind, note: $('#report-note').value.trim(), question: turn.q || '', answer: turn.a || '', topic: app.lesson()?.topic || '', diagram: (kind === 'picture' || kind === 'label') && dia?.real ? dia.search : null, source: dia ? `${dia.source}${dia.search ? ` (${dia.search})` : ''}` : '' }) });
       const j = await r.json().catch(() => ({}));
       toast(j.action === 'replaced' ? 'Thank you! That picture has been set aside; a better one will be found.' : j.action === 'rechecked' ? 'Thank you! The labels will be checked again.' : 'Thank you! The Inkwell team will look at it.', 5000);
     } catch { toast('Thank you. It could not be sent right now; please try again later.'); }
@@ -1694,7 +1723,8 @@ function lessonSummary(nb) {
     try { const x = JSON.parse(line.trim().replace(/,$/, '')); if (/^(heading|section|title)$/i.test(x.type || '') && x.text) covered.push(String(x.text)); } catch { /* not a part line */ }
   }
   const L = nb?.lesson || {};
-  return { asked: [...new Set(asked)].slice(-3), covered: [...new Set(covered)].slice(-4), waiting: L.awaiting && L.check ? String(L.check) : '', topic: L.topic || '' };
+  return { asked: [...new Set(asked)].slice(-3), covered: [...new Set(covered)].slice(-4), waiting: L.awaiting && L.check && !L.pending ? String(L.check) : '', topic: L.topic || '',
+    interrupted: nb?.pendingAsk?.q ? String(nb.pendingAsk.q) : '' };
 }
 const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
@@ -1717,7 +1747,8 @@ async function renderHome() {
       h('small', {}, sm.waiting ? 'Continue your lesson' : 'Continue'), h('b', {}, sm.topic || last.title),
       h('span', {}, `${last.title} · ${last.pageIds.length} page${last.pageIds.length === 1 ? '' : 's'} · ${ago(last.syncAt || last.updated || Date.now())}`),
       sm.covered.length ? h('span', { class: 'home-sum' }, `Covered so far: ${sm.covered.join(' · ')}`) : sm.asked.length ? h('span', { class: 'home-sum' }, `You asked: ${sm.asked.map(q => `"${q}"`).join(', ')}`) : null,
-      sm.waiting ? h('span', { class: 'home-sum wait' }, `Waiting for your answer: "${sm.waiting}"`) : null));
+      sm.waiting ? h('span', { class: 'home-sum wait' }, `Waiting for your answer: "${sm.waiting}"`) : null,
+      !sm.waiting && sm.interrupted ? h('span', { class: 'home-sum wait' }, `Cut off before the answer: "${sm.interrupted}"`) : null));
   }
   cards.push(h('div', { class: 'home-card' }, h('small', {}, "Today's goal"), h('b', {}, `${Math.min(goal.count, target)} of ${target}`),
     h('div', { class: 'home-meter' }, h('i', { style: { width: `${Math.min(100, (goal.count / target) * 100)}%` } })), h('span', {}, goal.count >= target ? 'Goal reached. Brilliant!' : 'questions answered today')));
@@ -1749,6 +1780,7 @@ app.drawMode = on => {
 // lesson notebook.
 async function drawingNotebook() {
   let nb = (await store.listNotebooks()).find(n => n.kind === 'drawings');
+  if (!nb && app.syncReady) { await Promise.race([app.syncReady, new Promise(r => setTimeout(r, 10000))]); nb = (await store.listNotebooks()).find(n => n.kind === 'drawings'); }
   if (!nb) { nb = await createNotebook('My drawings', 'blank'); nb.kind = 'drawings'; await store.putNotebook(nb); }
   if (app.nb?.id !== nb.id || $('#editor').classList.contains('hidden')) await openNotebook(nb.id);
   await goToPage(app.nb.pageIds.length - 1);   // the new drawing goes after the last one
@@ -1801,14 +1833,18 @@ app.startDrawing = async subject => {
 const localDrawings = () => { try { return JSON.parse(localStorage.getItem('inkwell.drawings') || '{}'); } catch { return {}; } };
 const drawKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/^(a|an|the) /, '').replace(/s$/, '').replace(/ /g, '-').slice(0, 60);
 let designing = false;
+let designCtrl = null;
+const cancelDesign = () => { if (designCtrl) { designCtrl.abort(); designCtrl = null; designing = false; app.aiStatus(null); } };
 async function drawAnything(name, level = 'trace', { dlg = null } = {}) {
   name = String(name || '').trim().slice(0, 40);
   if (!name || designing) return;
   const p = currentProvider();
   if (!p) return toast('First connect an AI model.');
   designing = true;
-  // In the picker: it stays open with a progress panel and Cancel until the drawing is ready.
+  // In the picker: it stays open with a progress panel and Cancel until the drawing is ready. From a lesson,
+  // a new question, Stop or leaving the notebook cancels it (it must never open later over something else).
   const ctrl = new AbortController();
+  designCtrl = ctrl;
   const busy = on => { if (!dlg) return; $('#draw-busy').classList.toggle('hidden', !on); dlg.classList.toggle('designing', on); };
   const status = t => { if (dlg) $('#draw-busy-text').textContent = `${t}…`; else app.aiStatus(t); };
   $('#draw-busy-cancel').onclick = () => { ctrl.abort(); busy(false); designing = false; };
@@ -1834,7 +1870,7 @@ async function drawAnything(name, level = 'trace', { dlg = null } = {}) {
     await drawingNotebook();
     draw.start(subject, level);
   } catch (e) { busy(false); app.aiStatus(null); if (!ctrl.signal.aborted) toast(`Couldn't make that drawing: ${e.message}`); }
-  finally { designing = false; app.aiStatus(null); }
+  finally { designing = false; app.aiStatus(null); if (designCtrl === ctrl) designCtrl = null; }
 }
 // The learner asked for feedback on a finished drawing: the AI looks at it and writes on the page.
 app.askDrawingFeedback = (strokes, info) => {
@@ -1947,6 +1983,9 @@ async function startApp() {
   renderGoal(); renderTimer();
   if (!profile.get()) setTimeout(() => openProfile(true), 400);
   let nbs = await store.listNotebooks();
+  // On a new device with a slow connection, the learner's notebooks may still be arriving: wait for them
+  // before making an empty "My notebook" (which would then appear on every device).
+  if (!nbs.length && app.syncReady) { await Promise.race([app.syncReady, new Promise(r => setTimeout(r, 25000))]); nbs = await store.listNotebooks(); }
   if (!nbs.length) { await createNotebook('My notebook', 'lined'); nbs = await store.listNotebooks(); }
   // Every launch (and refresh) starts on the home page; its "Continue" card goes back to the last lesson.
   showLibrary();
@@ -1959,13 +1998,20 @@ function showAdminLinks(isAdmin) {
 }
 
 (async function boot() {
+  // A shared device opens the last signed-in learner's own notebooks, even if the server can't be reached
+  // at launch (never the first learner's, which live in the original database).
+  try {
+    const owner = localStorage.getItem('inkwell.sync.owner'), dbs = JSON.parse(localStorage.getItem('inkwell.sync.dbs') || '{}');
+    if (owner && dbs[owner]) useDatabase(dbs[owner]);
+  } catch { /* first use */ }
   await account.detect();
   if (account.hosted) {
     const me = account.signedIn ? await account.me() : null;
     if (!me) return showLanding();
     showAdminLinks(me.role === 'admin');
     // Bring this learner's profile, memories and record to this device (don't wait long if offline).
-    await Promise.race([sync.start(me.id), new Promise(r => setTimeout(r, 6000))]);
+    app.syncReady = sync.start(me.id).catch(() => {});
+    await Promise.race([app.syncReady, new Promise(r => setTimeout(r, 6000))]);
   }
   refreshDigest();
   startApp();

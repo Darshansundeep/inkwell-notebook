@@ -309,6 +309,8 @@ export class PartParser {
       if (part) { this.count++; this.emit(part); }
       return; // a broken JSON line is never written out as raw text
     }
+    // A model's own preamble ("Sure! Here is the lesson:") is not part of the lesson.
+    if (!this.count && l.length < 120 && /^(sure|of course|certainly|okay|ok|great|absolutely|alright|here('s| is| are)|below is|i('ll| will) )/i.test(l) && /(:|here|below|lesson|answer|json)\W*$/i.test(l)) return;
     const heading = /^#{1,6}\s+/.test(l), bullet = /^([-*+]|\d+[.)])\s+/.test(l);
     const text = l.replace(/^#{1,6}\s+/, '').replace(/^([-*+]|\d+[.)])\s+/, '').replace(/\*\*|__|`/g, '');
     if (!text) return;

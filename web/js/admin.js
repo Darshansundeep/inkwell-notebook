@@ -125,7 +125,7 @@ const PRESETS = {
 };
 
 const fmtTok = v => v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 0 : 1) + 'M' : v >= 1e4 ? Math.round(v / 1e3) + 'k' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : String(v || 0);
-const fmtCost = v => v ? (v < 0.01 ? '<$0.01' : '$' + v.toFixed(v < 10 ? 2 : 0)) : '$0';
+const fmtCost = v => money(v);
 async function models() {
   const list = await api('providers');
   const all = list.reduce((a, p) => ({ today: a.today + (p.tokens?.today.input || 0) + (p.tokens?.today.output || 0), month: a.month + (p.tokens?.month.input || 0) + (p.tokens?.month.output || 0), cost: a.cost + (p.tokens?.month.cost || 0) }), { today: 0, month: 0, cost: 0 });
@@ -165,7 +165,7 @@ function modelCard(p) {
       h('span', { class: 'chip-soft' }, `$${p.price_in} / $${p.price_out} per 1M`),
       p.has_key ? h('span', { class: 'pill-status on' }, 'Key saved') : h('span', { class: 'pill-status off' }, 'No key')),
     h('div', { class: 'm-foot' },
-      h('button', { class: 'btn sm', onclick: run(async e => { e.currentTarget.disabled = true; result.textContent = 'testing…'; const r = await api('provider_test', { id: p.id }); result.textContent = r.ok ? `works · ${(r.ms / 1000).toFixed(1)} s` : `failed (${r.status})`; if (!r.ok) toast(r.detail, 8000); e.currentTarget.disabled = false; }) }, 'Test'),
+      h('button', { class: 'btn sm', onclick: run(async e => { const btn = e.currentTarget; btn.disabled = true; result.textContent = 'testing…'; try { const r = await api('provider_test', { id: p.id }); result.textContent = r.ok ? `works · ${(r.ms / 1000).toFixed(1)} s` : `failed (${r.status})`; if (!r.ok) toast(r.detail, 8000); } finally { btn.disabled = false; } }) }, 'Test'),
       h('button', { class: 'btn sm', onclick: () => editModel(p) }, 'Edit'),
       result, h('div', { class: 'spacer' }),
       h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete "${p.name}"?`)) return; await api('provider_delete', { id: p.id }); render(); }) }, 'Delete')));
@@ -192,8 +192,8 @@ function editModel(p) {
   f.model = h('input', { value: p.model, required: true, autocapitalize: 'off', spellcheck: 'false', placeholder: 'exact model name' });
   f.api_key = h('input', { type: 'password', autocomplete: 'off', placeholder: p.has_key ? '•••••• saved (type to replace)' : 'paste the API key' });
   f.priority = h('input', { type: 'number', value: p.priority, min: 0 });
-  f.price_in = h('input', { type: 'number', value: p.price_in, step: '0.01', min: 0 });
-  f.price_out = h('input', { type: 'number', value: p.price_out, step: '0.01', min: 0 });
+  f.price_in = h('input', { type: 'number', value: p.price_in, step: 'any', min: 0 });
+  f.price_out = h('input', { type: 'number', value: p.price_out, step: 'any', min: 0 });
   f.vision = h('input', { type: 'checkbox', checked: p.vision });
   f.active = h('input', { type: 'checkbox', checked: p.active });
   f.extra = h('input', { value: p.extra ? JSON.stringify(p.extra) : '', placeholder: '{"top_p": 0.9}', autocapitalize: 'off', spellcheck: 'false' });
@@ -218,6 +218,7 @@ function editModel(p) {
     h('div', { class: 'ask-foot' }, h('div', { class: 'spacer' }), h('button', { type: 'button', class: 'btn ghost', onclick: () => dlg.close() }, 'Cancel'), h('button', { type: 'submit', class: 'btn primary' }, 'Save')));
   form.onsubmit = run(async e => {
     e.preventDefault();
+    if (!f.roles.some(l => l.querySelector('input').checked)) return toast('Tick at least one thing this model is used for.', 5000);
     await api('provider_save', {
       id: p.id, name: f.name.value.trim(), type: f.type.value, base_url: f.base_url.value.trim(), model: f.model.value.trim(),
       api_key: f.api_key.value.trim(), priority: +f.priority.value, price_in: +f.price_in.value, price_out: +f.price_out.value,
@@ -278,9 +279,10 @@ async function users() {
               if (!pw) return; await api('set_password', { id: u.id, password: pw }); toast('Password changed. Share it with the user privately.', 6000);
             }) }, 'Password'))));
       }),
-      h('tr', { class: 'total' }, h('td', {}, h('b', {}, 'Total')), h('td', {}), h('td', {}), h('td', {}), h('td', {}),
-        h('td', { class: 'num' }, h('b', {}, n(tot.answers))), h('td', { class: 'num' }, h('b', {}, tokens(tot.input))), h('td', { class: 'num' }, h('b', {}, tokens(tot.output))),
-        h('td', { class: 'num' }, h('b', {}, money(tot.cost))), h('td', { class: 'num' }, tot.answers ? money(tot.cost / tot.answers) : '–'), h('td', {})))));
+      h('tr', { class: 'total' }, h('td', {}, h('b', {}, 'Total')), h('td', {}), h('td', {}), h('td', {}),
+        h('td', { class: 'num' }, h('b', {}, n(tot.answers))),
+        h('td', { class: 'num' }, h('b', {}, tokens((tot.input || 0) + (tot.output || 0))), h('div', { class: 'hint' }, `${tokens(tot.input)} in · ${tokens(tot.output)} out`)),
+        h('td', { class: 'num' }, h('b', {}, money(tot.cost)), h('div', { class: 'hint' }, tot.answers ? `${money(tot.cost / tot.answers)} per answer` : '–')), h('td', {})))));
 }
 
 // One user's token use and cost, day by day and per model (last 30 days).
@@ -403,7 +405,7 @@ async function invites() {
     h('h2', {}, 'Invites'), h('p', { class: 'lead' }, 'During the beta, people need an invite code to create an account (unless you open sign-up in Settings).'),
     h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('label', { class: 'field' }, 'Note', note), h('div', { class: 'grid2' }, h('label', { class: 'field' }, 'Uses', uses), h('label', { class: 'field' }, 'Expires after (days, 0 = never)', days))),
       h('button', { class: 'btn primary', onclick: create }, 'Create invite and copy message')),
-    list.length ? h('table', { class: 'a-table' }, h('tr', {}, ...['Code', 'Note', 'Used', 'Expires', 'Created', ''].map(t => h('th', {}, t))),
+    list.length ? h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table' }, h('tr', {}, ...['Code', 'Note', 'Used', 'Expires', 'Created', ''].map(t => h('th', {}, t))),
       ...list.map(i => {
         const expired = i.expires_at && new Date(i.expires_at) < new Date(), full = i.uses >= i.max_uses;
         return h('tr', {},
@@ -412,7 +414,7 @@ async function invites() {
           h('td', {}, i.expires_at ? (expired ? 'expired' : fmtDate(new Date(i.expires_at).getTime())) : 'never'),
           h('td', {}, fmtDate(new Date(i.created_at).getTime())),
           h('td', {}, h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete invite ${i.code}?`)) return; await api('invite_delete', { code: i.code }); render(); }) }, 'Delete')));
-      })) : h('div', { class: 'a-empty' }, 'No invites yet.'));
+      }))) : h('div', { class: 'a-empty' }, 'No invites yet.'));
 }
 
 // ---------------------------------------------------------------- reports

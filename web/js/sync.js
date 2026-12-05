@@ -88,6 +88,7 @@ export const sync = {
       window.addEventListener('online', () => this.schedule(500));
       window.addEventListener('online', () => nbsync.schedule(500));
       document.addEventListener('visibilitychange', () => { if (document.hidden) { this.push(); nbsync.push(); } else { this.refresh(); nbsync.pull(); } });
+      window.addEventListener('pagehide', () => { this.push(); nbsync.push(); });
     }
   },
 
@@ -157,7 +158,7 @@ export const nbsync = {
   mark(kind, id, deleted) {
     if (!nbActive || !id) return;
     const d = this.dirty(); d[id] = { kind, deleted: !!deleted, v: Date.now() }; write(NBD, d);
-    this.schedule(4000);
+    this.schedule(1500);
   },
   schedule(ms) { clearTimeout(nbTimer); nbTimer = setTimeout(() => this.push(), ms); },
 
@@ -176,7 +177,7 @@ export const nbsync = {
 
   async push() {
     if (!nbActive || nbPushing || !navigator.onLine) return;
-    const all = Object.entries(this.dirty());
+    const all = Object.entries(this.dirty()).sort((a, b) => b[1].v - a[1].v);   // newest change first
     if (!all.length) return;
     nbPushing = true;
     try {
@@ -197,7 +198,9 @@ export const nbsync = {
           Object.assign(item, { notebook_id: rec.notebookId || null }, await pack(JSON.stringify(rest)));
           if (item.data.length > 2900000) { console.warn('page too large to sync', id); continue; }
         }
-        if (items.length >= 40 || size + (item.data?.length || 0) > 3200000) await send();
+        // While the app is being closed, one item per request: small enough for the browser to finish it
+        // after the page has gone (keepalive requests are limited to about 64 KB).
+        if (items.length >= (document.hidden ? 1 : 40) || size + (item.data?.length || 0) > 3200000) await send();
         items.push(item); size += item.data?.length || 0;
       }
       await send();
