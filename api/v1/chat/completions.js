@@ -196,6 +196,9 @@ function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () 
       }
       send(controller, '[DONE]');
       if (!chars) ok = false; // an empty reply, or one stopped before any words arrived, does not use up an answer
+      // Some engines don't report tokens: estimate them from the text (about 4 characters a token).
+      if (!usage.output && chars) usage.output = Math.ceil(chars / 4);
+      if (!usage.input) usage.input = Math.ceil(JSON.stringify(body.messages || []).length / 4);
       // Record usage before the function finishes.
       const cost = (usage.input * (+p.price_in || 0) + usage.output * (+p.price_out || 0)) / 1e6;
       try {

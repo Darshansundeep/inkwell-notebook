@@ -61,6 +61,20 @@ function render() {
   run(TABS[tab === 'settings' ? 'settingsTab' : tab])();
 }
 
+// Tables never scroll sideways: each cell is labelled with its column, and a table that doesn't fit
+// its space is shown as a list of cards instead (checked again when the screen turns or resizes).
+function fitTables() {
+  for (const wrap of $$('#a-body .a-table-wrap')) {
+    const t = wrap.querySelector('table'); if (!t) continue;
+    const heads = [...t.querySelectorAll('tr:first-child th')].map(th => th.textContent.trim());
+    if (heads.length) for (const tr of t.querySelectorAll('tr')) [...tr.children].forEach((td, i) => { if (td.tagName === 'TD' && !td.hasAttribute('data-label')) td.dataset.label = heads[i] || ''; });
+    wrap.classList.remove('cards');
+    if (t.scrollWidth > wrap.clientWidth + 2) wrap.classList.add('cards');
+  }
+}
+new MutationObserver(() => requestAnimationFrame(fitTables)).observe(document.getElementById('a-body'), { childList: true, subtree: true });
+new ResizeObserver(() => requestAnimationFrame(fitTables)).observe(document.getElementById('a-body'));
+
 function tile(label, value, sub) { return h('div', { class: 'tile' }, h('span', {}, label), h('b', {}, value), sub ? h('small', {}, sub) : null); }
 
 function barChart(days) {
@@ -93,8 +107,8 @@ async function overview() {
       tile('Failed answers', n(o.failed30), 'last 30 days')),
     h('div', { class: 'card' }, h('h3', {}, 'Answers per day, last 14 days'), barChart(o.days)),
     h('div', { class: 'card' }, h('h3', {}, 'By model, last 30 days'),
-      o.byModel.length ? h('table', { class: 'a-table' }, h('tr', {}, ...['Model', 'Answers', 'Input tokens', 'Output tokens', 'Cost'].map(t => h('th', {}, t))),
-        ...o.byModel.map(m => h('tr', {}, h('td', {}, m.model), h('td', { class: 'num' }, n(m.answers)), h('td', { class: 'num' }, n(m.input)), h('td', { class: 'num' }, n(m.output)), h('td', { class: 'num' }, money(m.cost)))))
+      o.byModel.length ? h('div', { class: 'a-table-wrap flat' }, h('table', { class: 'a-table' }, h('tr', {}, ...['Model', 'Answers', 'Tokens (in · out)', 'Cost'].map(t => h('th', {}, t))),
+        ...o.byModel.map(m => h('tr', {}, h('td', {}, m.model), h('td', { class: 'num' }, n(m.answers)), h('td', { class: 'num' }, `${fmtTok(m.input)} · ${fmtTok(m.output)}`), h('td', { class: 'num' }, money(m.cost))))))
         : h('p', { class: 'hint' }, 'No answers yet.')));
 }
 
@@ -107,37 +121,51 @@ const PRESETS = {
   'Own vLLM': { name: 'DGX Spark (vLLM)', type: 'openai', base_url: 'https://', model: '' },
 };
 
+const fmtTok = v => v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 0 : 1) + 'M' : v >= 1e4 ? Math.round(v / 1e3) + 'k' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : String(v || 0);
+const fmtCost = v => v ? (v < 0.01 ? '<$0.01' : '$' + v.toFixed(v < 10 ? 2 : 0)) : '$0';
 async function models() {
   const list = await api('providers');
+  const all = list.reduce((a, p) => ({ today: a.today + (p.tokens?.today.input || 0) + (p.tokens?.today.output || 0), month: a.month + (p.tokens?.month.input || 0) + (p.tokens?.month.output || 0), cost: a.cost + (p.tokens?.month.cost || 0) }), { today: 0, month: 0, cost: 0 });
   $('#a-body').replaceChildren(
-    h('h2', {}, 'Models'),
-    h('p', { class: 'lead' }, 'Requests go to the active models suited to them, lowest priority number first. Models with the same priority share the load by weight. A model that is rate limited rests for the time it asks; one that is slow to start is skipped. API keys are encrypted and never shown again.'),
-    h('div', { class: 'a-row' }, h('button', { class: 'btn primary', onclick: () => editModel() }, 'Add model')),
-    list.length ? h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table' },
-      h('tr', {}, ...['Priority', 'Name', 'Model', 'Status', 'Health (last hour)', 'Used for', 'Key', 'Price (in / out per 1M)', ''].map(t => h('th', {}, t))),
-      ...list.map(p => {
-        const result = h('span', { class: 'hint' });
-        return h('tr', {},
-          h('td', { class: 'num' }, String(p.priority)),
-          h('td', {}, h('b', {}, p.name), h('div', { class: 'hint' }, `${p.type === 'anthropic' ? 'Anthropic' : 'OpenAI-compatible'} · ${p.base_url}`)),
-          h('td', {}, h('code', { class: 'code' }, p.model)),
-          h('td', {}, h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: p.active, onchange: run(async e => {
-            await api('provider_save', { id: p.id, active: e.target.checked });
-            e.target.parentElement.querySelector('span').textContent = e.target.checked ? 'On' : 'Off';
-            toast(e.target.checked ? `${p.name} is on.` : `${p.name} is off.`);
-          }) }), h('i'), h('span', {}, p.active ? 'On' : 'Off'))),
-          h('td', {}, healthCell(p)),
-          h('td', {}, h('div', { class: 'hint' }, (() => { const r = ROLE_NAMES.filter(([x]) => !p.roles?.length || p.roles.includes(x)).filter(([x]) => p.vision || (x !== 'vision' && x !== 'check')); return r.length === ROLE_NAMES.length ? 'Everything' : r.map(([, n]) => n).join(', ') || '–'; })()),
-            p.max_concurrent || p.rpm || (p.weight || 1) > 1 ? h('div', { class: 'hint' }, [p.max_concurrent && `≤ ${p.max_concurrent} at once`, p.rpm && `≤ ${p.rpm}/min`, (p.weight || 1) > 1 && `weight ${p.weight}`].filter(Boolean).join(' · ')) : null),
-          h('td', {}, p.has_key ? h('span', { class: 'pill-status on' }, 'Saved') : h('span', { class: 'pill-status off' }, 'None')),
-          h('td', { class: 'num' }, `$${p.price_in} / $${p.price_out}`),
-          h('td', {}, h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'nowrap' } },
-            h('button', { class: 'btn sm', onclick: run(async e => { e.currentTarget.disabled = true; result.textContent = 'testing…'; const r = await api('provider_test', { id: p.id }); result.textContent = r.ok ? `works · ${(r.ms / 1000).toFixed(1)} s` : `failed (${r.status})`; if (!r.ok) toast(r.detail, 8000); }) }, 'Test'),
-            h('button', { class: 'btn sm', onclick: () => editModel(p) }, 'Edit'),
-            h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete "${p.name}"?`)) return; await api('provider_delete', { id: p.id }); render(); }) }, 'Delete')),
-            result));
-      })))
+    h('div', { class: 'a-row', style: { justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '6px' } },
+      h('div', {}, h('h2', {}, 'Models'), h('p', { class: 'lead', style: { marginBottom: 0 } }, 'Requests go to the active models suited to them, lowest priority number first; same priority shares the load by weight. Rate-limited models rest, slow ones are skipped. Keys are encrypted and never shown again.')),
+      h('button', { class: 'btn primary', onclick: () => editModel() }, 'Add model')),
+    list.length ? h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', margin: '18px 0' } },
+      tile('Tokens today', fmtTok(all.today), 'all models, input + output'), tile('Tokens, last 30 days', fmtTok(all.month), 'all models'), tile('Cost, last 30 days', fmtCost(all.cost), 'at the prices set per model')) : null,
+    list.length ? h('div', { class: 'm-grid' }, ...list.map(modelCard))
       : h('div', { class: 'a-empty' }, 'No models yet. Add your Claude (Anthropic) key, or your own vLLM server, to let learners ask questions.'));
+}
+
+function modelCard(p) {
+  const result = h('span', { class: 'hint' });
+  const T = p.tokens || { today: {}, month: {} };
+  const stat = (label, big, small) => h('div', { class: 'm-stat' }, h('span', {}, label), h('b', {}, big), small ? h('small', {}, small) : null);
+  const roles = ROLE_NAMES.filter(([x]) => !p.roles?.length || p.roles.includes(x)).filter(([x]) => p.vision || (x !== 'vision' && x !== 'check'));
+  const limits = [p.max_concurrent && `≤ ${p.max_concurrent} at once`, p.rpm && `≤ ${p.rpm}/min`, (p.weight || 1) > 1 && `weight ${p.weight}`].filter(Boolean);
+  return h('div', { class: 'm-card' + (p.active ? '' : ' off') },
+    h('div', { class: 'm-head' },
+      h('div', { class: 'm-prio', title: 'Priority (lower goes first)' }, String(p.priority)),
+      h('div', { class: 'm-title' }, h('b', {}, p.name), h('div', { class: 'hint' }, h('code', { class: 'code' }, p.model), ` · ${p.type === 'anthropic' ? 'Anthropic' : 'OpenAI-compatible'} · ${p.base_url}`)),
+      h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: p.active, onchange: run(async e => {
+        await api('provider_save', { id: p.id, active: e.target.checked }); toast(e.target.checked ? `${p.name} is on.` : `${p.name} is off.`); render();
+      }) }), h('i'), h('span', {}, p.active ? 'On' : 'Off'))),
+    healthCell(p),
+    h('div', { class: 'm-stats' },
+      stat('Today', fmtTok((T.today.input || 0) + (T.today.output || 0)), `${fmtTok(T.today.input)} in · ${fmtTok(T.today.output)} out`),
+      stat('30 days', fmtTok((T.month.input || 0) + (T.month.output || 0)), `${fmtTok(T.month.input)} in · ${fmtTok(T.month.output)} out`),
+      stat('Requests', (T.month.requests || 0).toLocaleString(), `${(T.today.requests || 0).toLocaleString()} today`),
+      stat('Cost', fmtCost(T.month.cost), `${fmtCost(T.today.cost)} today`)),
+    h('div', { class: 'm-meta' },
+      ...(roles.length === ROLE_NAMES.length ? [h('span', { class: 'chip-soft' }, 'Used for everything')] : roles.map(([, n]) => h('span', { class: 'chip-soft' }, n))),
+      ...limits.map(l => h('span', { class: 'chip-soft' }, l)),
+      p.vision ? h('span', { class: 'chip-soft' }, 'Sees images') : null,
+      h('span', { class: 'chip-soft' }, `$${p.price_in} / $${p.price_out} per 1M`),
+      p.has_key ? h('span', { class: 'pill-status on' }, 'Key saved') : h('span', { class: 'pill-status off' }, 'No key')),
+    h('div', { class: 'm-foot' },
+      h('button', { class: 'btn sm', onclick: run(async e => { e.currentTarget.disabled = true; result.textContent = 'testing…'; const r = await api('provider_test', { id: p.id }); result.textContent = r.ok ? `works · ${(r.ms / 1000).toFixed(1)} s` : `failed (${r.status})`; if (!r.ok) toast(r.detail, 8000); e.currentTarget.disabled = false; }) }, 'Test'),
+      h('button', { class: 'btn sm', onclick: () => editModel(p) }, 'Edit'),
+      result, h('div', { class: 'spacer' }),
+      h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete "${p.name}"?`)) return; await api('provider_delete', { id: p.id }); render(); }) }, 'Delete')));
 }
 
 const ROLE_NAMES = [['lesson', 'Lessons'], ['vision', 'Reading handwriting'], ['helper', 'Background jobs'], ['check', 'Diagram checks']];
@@ -146,8 +174,8 @@ function healthCell(p) {
   if (!p.active) return h('span', { class: 'hint' }, 'Off');
   const rest = hh.restingUntil ? h('div', {}, h('span', { class: 'pill-status bad' }, `Resting until ${new Date(hh.restingUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`), ' ',
     h('button', { class: 'btn sm ghost', onclick: run(async () => { await api('provider_save', { id: p.id, cooldown_until: null }); render(); }) }, 'Wake up')) : null;
-  return h('div', {}, rest || h('span', { class: 'pill-status on' }, hh.inFlight ? `Busy · ${hh.inFlight} now` : 'Ready'),
-    h('div', { class: 'hint' }, `${hh.lastHour || 0} requests${hh.failed ? ` · ${hh.failed} failed` : ''}${hh.firstMs != null ? ` · first reply ${(hh.firstMs / 1000).toFixed(1)} s` : ''}`));
+  return h('div', { class: 'm-meta' }, rest || h('span', { class: 'pill-status on' }, hh.inFlight ? `Busy · ${hh.inFlight} now` : 'Ready'),
+    h('span', { class: 'hint' }, `Last hour: ${hh.lastHour || 0} requests${hh.failed ? ` · ${hh.failed} failed` : ''}${hh.firstMs != null ? ` · first words in ${(hh.firstMs / 1000).toFixed(1)} s` : ''}`));
 }
 
 function editModel(p) {
@@ -220,7 +248,7 @@ async function users() {
       } }),
       h('div', { class: 'spacer' }), h('label', { class: 'field-inline' }, 'Usage for', periodSel)),
     h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table' },
-      h('tr', {}, ...['User', 'Role', 'Status', 'Daily limit', 'Today', 'Answers', 'Input tokens', 'Output tokens', 'Cost', 'Per answer', ''].map(t => h('th', {}, t))),
+      h('tr', {}, ...['User', 'Role', 'Status', 'Daily limit', 'Answers', 'Tokens', 'Cost', ''].map(t => h('th', {}, t))),
       ...list.map(u => {
         const quota = h('input', { type: 'number', min: 0, value: u.daily_quota ?? '', placeholder: 'default' });
         quota.onchange = run(async () => { await api('user_update', { id: u.id, daily_quota: quota.value }); toast('Daily limit saved.'); });
@@ -236,13 +264,10 @@ async function users() {
               toast(e.target.checked ? 'Account active.' : 'Account paused.');
             }) }), h('i'), h('span', {}, u.status === 'blocked' ? 'Paused' : 'Active'))),
           h('td', {}, quota),
-          h('td', { class: 'num' }, n(u.answers_today)),
-          h('td', { class: 'num' }, n(u.answers)),
-          h('td', { class: 'num' }, tokens(u.input_tokens)),
-          h('td', { class: 'num' }, tokens(u.output_tokens)),
-          h('td', { class: 'num' }, h('b', {}, money(u.cost))),
-          h('td', { class: 'num' }, u.answers ? money(u.cost / u.answers) : '–'),
-          h('td', {}, h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'nowrap' } },
+          h('td', { class: 'num' }, h('b', {}, n(u.answers)), h('div', { class: 'hint' }, `${n(u.answers_today)} today`)),
+          h('td', { class: 'num' }, h('b', {}, tokens((u.input_tokens || 0) + (u.output_tokens || 0))), h('div', { class: 'hint' }, `${tokens(u.input_tokens)} in · ${tokens(u.output_tokens)} out`)),
+          h('td', { class: 'num' }, h('b', {}, money(u.cost)), h('div', { class: 'hint' }, u.answers ? `${money(u.cost / u.answers)} per answer` : '–')),
+          h('td', {}, h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'wrap', justifyContent: 'flex-end' } },
             h('button', { class: 'btn sm', onclick: run(() => userLearning(u)) }, 'Learning'),
             h('button', { class: 'btn sm', onclick: run(() => userUsage(u)) }, 'Usage'),
             h('button', { class: 'btn sm', onclick: run(async () => {

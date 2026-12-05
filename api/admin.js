@@ -83,18 +83,21 @@ export const GET = handle(async request => {
   if (action === 'providers') {
     // With live health: requests in flight, answers, failures and average first-reply time in the last hour.
     const hourAgo = new Date(Date.now() - 3600e3).toISOString(), stale = new Date(Date.now() - 5 * 60e3).toISOString();
-    const [list, load, usage] = await Promise.all([
+    const today = startOfTodayUTC(), since30 = new Date(Date.now() - 30 * 864e5).toISOString();
+    const [list, load, usage, month] = await Promise.all([
       db('providers?select=*&order=priority.asc,created_at.asc'),
       db(`provider_load?started_at=gte.${q(stale)}&select=provider_id`).catch(() => []),
       db(`usage?at=gte.${q(hourAgo)}&provider_id=not.is.null&select=provider_id,ok,first_ms&limit=20000`).catch(() => []),
+      db(`usage?at=gte.${q(since30)}&provider_id=not.is.null&select=provider_id,at,input_tokens,output_tokens,cost_usd&limit=200000`).catch(() => []),
     ]);
+    const sum = rows => rows.reduce((a, u) => ({ input: a.input + (u.input_tokens || 0), output: a.output + (u.output_tokens || 0), cost: a.cost + (+u.cost_usd || 0), requests: a.requests + 1 }), { input: 0, output: 0, cost: 0, requests: 0 });
     return json(list.map(p => {
       const mine = usage.filter(u => u.provider_id === p.id), times = mine.map(u => u.first_ms).filter(v => v != null);
       return { ...publicProvider(p), health: {
         inFlight: load.filter(l => l.provider_id === p.id).length, lastHour: mine.length, failed: mine.filter(u => !u.ok).length,
         firstMs: times.length ? Math.round(times.reduce((a, b) => a + b, 0) / times.length) : null,
         restingUntil: p.cooldown_until && new Date(p.cooldown_until) > new Date() ? p.cooldown_until : null,
-      } };
+      }, tokens: { today: sum(month.filter(u => u.provider_id === p.id && u.at >= today)), month: sum(month.filter(u => u.provider_id === p.id)) } };
     }));
   }
   if (action === 'settings') return json(await getSettings());
