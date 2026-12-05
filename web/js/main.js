@@ -136,7 +136,7 @@ window.addEventListener('pagehide', () => flushSave());
 // ---------------------------------------------------------------- library
 
 async function showLibrary() {
-  cancelDesign(); unpin();
+  cancelDesign(); unpin(); hideRateBar();
   writer.stop();
   draw.stop();
   editor.clearSelection();
@@ -411,7 +411,53 @@ app.realDiagram = async (query, want = []) => {
 // A lesson picture came from a weaker source: counted per topic for the admin's "needs a better picture" list.
 // After a lesson: "Show me again", "Go deeper" and "How was that?" share one stack, so they never cover each
 // other (top to bottom: replay, deeper, feedback).
-{ const bar = document.getElementById('after-bar'); for (const id of ['replay-btn', 'deeper-btn', 'feedback']) { const el = document.getElementById(id); if (el && bar) bar.append(el); } }
+{ const bar = document.getElementById('after-bar'); for (const id of ['replay-btn', 'deeper-btn', 'feedback', 'rate-bar']) { const el = document.getElementById(id); if (el && bar) bar.append(el); } }
+
+// Every answer is kept for the admin's Answers view; the learner can rate it 👍/👎 (and say why for 👎).
+let rated = null;
+function plainAnswer(raw) {
+  const out = []; const p = new PartParser(x => out.push(x));
+  p.push(String(raw || '')); p.end();
+  return out.map(x => { const t = String(x.type || '').toLowerCase(), text = String(x.text || x.title || x.question || '').trim();
+    if (!text) return /diagram/.test(t) ? `[picture: ${x.scene || x.kind || 'diagram'}]` : '';
+    return t === 'check' || t === 'quiz' ? `Your turn: ${text}` : /heading|title|section/.test(t) ? `# ${text}` : text; }).filter(Boolean).join('\n');
+}
+app.logAnswer = async ({ question, raw, pictures, kind }) => {
+  if (!account.hosted || !app.nb) return;
+  const L = app.lesson() || {};
+  try {
+    const r = await fetch('/api/answers', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ question, response: plainAnswer(raw), topic: L.topic || '', subject: L.subject || '', kind, pictures, notebookId: app.nb.id }) });
+    const j = await r.json().catch(() => ({}));
+    if (j.id && (kind === 'lesson' || kind === 'answer')) showRateBar(j.id);
+  } catch { /* offline: not logged */ }
+};
+function showRateBar(id) {
+  rated = id;
+  $('#rate-q').textContent = 'Was this helpful?';
+  $('#rate-why').classList.add('hidden');
+  $$('#rate-bar .rate-btn').forEach(b => { b.classList.remove('on'); b.disabled = false; b.classList.remove('hidden'); });
+  $('#rate-bar').classList.remove('hidden');
+}
+const hideRateBar = () => { $('#rate-bar').classList.add('hidden'); rated = null; };
+async function sendRating(body) {
+  try { await fetch('/api/answers?action=rate', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }); } catch { /* offline */ }
+}
+$('#rate-bar').addEventListener('click', e => {
+  const b = e.target.closest('[data-rate]'), why = e.target.closest('[data-why]');
+  if (!rated) return;
+  if (b) {
+    const rating = +b.dataset.rate, id = rated;
+    sendRating({ id, rating });
+    $$('#rate-bar .rate-btn').forEach(x => { x.classList.toggle('on', x === b); x.disabled = true; });
+    if (rating === 1) { $('#rate-q').textContent = 'Thank you!'; setTimeout(() => { if (rated === id) hideRateBar(); }, 1800); }
+    else { $('#rate-q').textContent = 'What was the problem?'; $$('#rate-bar .rate-btn').forEach(x => x.classList.add('hidden')); $('#rate-why').classList.remove('hidden'); }
+  } else if (why) {
+    sendRating({ id: rated, rating: -1, note: why.dataset.why });
+    $('#rate-why').classList.add('hidden'); $('#rate-q').textContent = "Thank you! We'll use this to make lessons better.";
+    const id = rated; setTimeout(() => { if (rated === id) hideRateBar(); }, 2500);
+  }
+});
 
 app.reportGap = async (topic, source, note = '') => {
   if (!account.hosted || !topic) return;
@@ -773,7 +819,7 @@ function checkVision() {
 // ---------------------------------------------------------------- Start: read the handwritten question
 
 async function runAsk(opts) {
-  cancelDesign(); unpin();
+  cancelDesign(); unpin(); hideRateBar();
   for (const id of ['#deeper-btn', '#replay-btn', '#hint-card']) if (opts?.request !== 'hint' || id !== '#hint-card') $(id).classList.add('hidden');
   if (writer.busy) writer.stop(); // a new question interrupts; the conversation so far is kept
   if (account.hosted) {

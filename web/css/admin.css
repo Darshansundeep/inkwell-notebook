@@ -158,3 +158,13 @@ code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 #a-dlg .grid3 > *, #a-dlg .dash-tiles > * { min-width: 0; }
 @media (max-width: 600px) { #a-dlg { padding-left: 16px; padding-right: 16px; } #a-dlg .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
 #a-dlg h3, #a-dlg h4, #a-dlg b, #a-dlg .hint, .m-card b, .a-table td b { overflow-wrap: anywhere; }
+
+/* Answers */
+.ans-list { display: grid; gap: 12px; margin-top: 12px; }
+.ans-card { background: var(--surface); border-radius: 16px; padding: 14px 18px; box-shadow: 0 0 0 1px rgba(28, 24, 16, .05), var(--shadow); display: grid; gap: 8px; min-width: 0; }
+.ans-card.bad { box-shadow: 0 0 0 1px rgba(179, 38, 30, .25), var(--shadow); }
+.ans-head { display: grid; gap: 2px; }
+.ans-head b { font-size: 16px; overflow-wrap: anywhere; }
+.ans-text { white-space: pre-wrap; font-size: 14.5px; line-height: 1.5; color: #3d3a33; max-height: 7.5em; overflow: hidden; overflow-wrap: anywhere; }
+.ans-text.open { max-height: none; }
+.a-row .chip.active { background: var(--ink, #1c1c1e); color: #fff; }

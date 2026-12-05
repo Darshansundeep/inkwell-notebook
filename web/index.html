@@ -272,7 +272,16 @@
 
   <div id="page-hint" class="page-hint hidden" aria-hidden="true">Write your question here,<br>then tap <b>Teach me</b></div>
   <div id="tour" class="tour hidden" role="dialog" aria-live="polite"><p id="tour-text"></p><div class="tour-foot"><span id="tour-count"></span><button class="btn ghost sm" id="tour-skip">Skip</button><button class="btn primary sm" id="tour-next">Next</button></div></div>
-  <div id="after-bar" class="after-bar"></div>
+  <div id="after-bar" class="after-bar">
+    <div id="rate-bar" class="ai-status rate-bar hidden" role="group" aria-label="Was this helpful?">
+      <span id="rate-q">Was this helpful?</span>
+      <button class="rate-btn" data-rate="1" title="Helpful" aria-label="Helpful"><svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9zM7 11l4-7c1.5 0 2.5 1 2.2 2.6L12.6 10H19a2 2 0 012 2.3l-1.2 6A2 2 0 0117.8 20H7"/></svg></button>
+      <button class="rate-btn" data-rate="-1" title="Not helpful" aria-label="Not helpful"><svg viewBox="0 0 24 24"><path d="M17 13V4h3v9zM17 13l-4 7c-1.5 0-2.5-1-2.2-2.6l.6-3.4H5a2 2 0 01-2-2.3l1.2-6A2 2 0 016.2 4H17"/></svg></button>
+      <span id="rate-why" class="rate-why hidden">
+        <button class="chip" data-why="Hard to understand">Hard to understand</button><button class="chip" data-why="Something is wrong">Something is wrong</button><button class="chip" data-why="The picture didn't help">The picture didn't help</button><button class="chip" data-why="Not what I asked">Not what I asked</button>
+      </span>
+    </div>
+  </div>
   <button id="deeper-btn" class="deeper-btn hidden" type="button"><span>Go deeper</span><small id="deeper-text"></small><b>→</b></button>
   <button id="replay-btn" class="replay-btn hidden" type="button"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 108-8H8"/><path d="M8 1L5 4l3 3"/></svg>Show me again</button>
   <div id="hint-card" class="hint-card hidden" role="status"><div class="hc-head"><span>💡</span><b id="hint-card-n">Hint</b><button type="button" id="hint-card-x" class="icon round" aria-label="Close hint">×</button></div><p id="hint-card-text"></p></div>

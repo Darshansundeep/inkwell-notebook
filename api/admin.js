@@ -74,6 +74,21 @@ export const GET = handle(async request => {
     const { state, log } = await loadLearner(id, { logLimit: 3000 });
     return json({ state, log });
   }
+  if (action === 'answers') {
+    // Learners' questions and the answers given, newest first; filters: disliked, liked, repeated, a learner.
+    const sp = new URL(request.url).searchParams, f = sp.get('filter') || 'all', who = sp.get('user');
+    const where = [f === 'disliked' && 'rating=eq.-1', f === 'liked' && 'rating=eq.1', f === 'repeated' && 'repeats=gt.0', who && `user_id=eq.${q(who)}`].filter(Boolean).join('&');
+    const week = new Date(Date.now() - 7 * 864e5).toISOString();
+    const [rows, recent] = await Promise.all([
+      db(`answer_log?${where ? where + '&' : ''}select=id,at,kind,question,topic,subject,response,pictures,rating,rating_note,repeats,repeat_of,user_id,profiles(email)&order=at.desc&limit=150`),
+      db(`answer_log?at=gte.${q(week)}&select=rating,repeats,repeat_of,topic,kind&limit=20000`).catch(() => []),
+    ]);
+    const lessons = recent.filter(r => r.kind === 'lesson'), topics = {};
+    for (const r of lessons) if (r.repeats > 0 && r.topic) topics[r.topic] = (topics[r.topic] || 0) + r.repeats;
+    return json({ rows, week: { answers: recent.length, liked: recent.filter(r => r.rating === 1).length, disliked: recent.filter(r => r.rating === -1).length,
+      repeated: lessons.filter(r => r.repeat_of).length, topRepeated: Object.entries(topics).sort((a, b) => b[1] - a[1]).slice(0, 8) } });
+  }
+  if (action === 'drawings') return json(await db('drawings?select=key,name,status,uses,created_at,profiles(email)&order=status.desc,created_at.desc&limit=200').catch(() => []));
   if (action === 'gaps') return json(await db('visual_gaps?status=eq.open&select=*&order=count.desc,last_at.desc&limit=60').catch(() => []));
   if (action === 'reports') return json(await db('reports?select=*,profiles(email)&order=status.asc,created_at.desc&limit=300'));
   if (action === 'invites') return json(await db('invites?select=*&order=created_at.desc'));
@@ -169,6 +184,7 @@ export const POST = handle(async request => {
     await saveDiagram(key, search, d, 'auto', row?.excluded);
     return json({ status: 'found', title: d.source.title, labels: d.parts.length });
   }
+  if (action === 'drawing_status') { await db(`drawings?key=eq.${q(b.key)}`, { method: 'PATCH', body: { status: ['ok', 'blocked', 'pending'].includes(b.status) ? b.status : 'pending' } }); return json({ ok: true }); }
   if (action === 'gap_done') { await db(`visual_gaps?key=eq.${q(b.key)}`, { method: 'PATCH', body: { status: 'done' } }); return json({ ok: true }); }
   if (action === 'report_resolve') { await db(`reports?id=eq.${q(b.id)}`, { method: 'PATCH', body: { status: b.open ? 'open' : 'resolved' } }); return json({ ok: true }); }
   if (action === 'invite_delete') { await db(`invites?code=eq.${q(b.code)}`, { method: 'DELETE' }); return json({ ok: true }); }

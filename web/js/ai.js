@@ -167,6 +167,7 @@ export class MagicWriter {
   async ask({ question, image, anchorY, quiet, parts: given, fresh, request, inkLines, interrupt, resume }) {
     if (this.session) return;
     if (!given && !resume && !interrupt) this.app.notePendingAsk?.({ q: question || '', handwritten: !question && !!image, request: request || '' });
+    const answering = !!this.app.lesson()?.awaiting && !question;   // a typed question is a new question, not an answer
     const ed = this.editor;
     ed.clearSelection();
     const hand = await loadHand(settings.get('font'));
@@ -178,7 +179,7 @@ export class MagicWriter {
       hand, board, page, color: board ? '#f4f1e6' : settings.get('aiColor'),
       queue: [], cur: null, done: false, instant: settings.get('speed') === 'instant', pace: pace(), effect: settings.get('writeEffect') || 'fade',
       ctrl: new AbortController(), touched: new Set(), raw: '', question, typed: !!question && !quiet, last: 0, tip: null, pauseLeft: 0, k: phoneK,
-      inkLines: inkLines || [], request: request || '', inkPage: page,
+      inkLines: inkLines || [], request: request || '', inkPage: page, answering,
       interrupt: interrupt || null, resume: !!resume, startedAt: Date.now(), paused: false, allParts: [], partNow: null,
     };
     s.ready = new Promise(r => { s.readyDone = r; });
@@ -1146,6 +1147,9 @@ Read their writing in that context and decide:
     }
     if (s.raw && !s.resume) {
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
+      // Kept for the admin's Answers view (with the learner's 👍/👎 and repeats).
+      if (!s.silent || s.request === 'hint') this.app.logAnswer?.({ question: s.question || '(handwritten question)', raw: s.raw, pictures: s.pics || [],
+        kind: s.request === 'hint' ? 'hint' : s.request === 'drawing' ? 'drawing' : s.request === 'review' ? 'review' : s.answering ? 'answer' : 'lesson' });
     }
     this.app.aiStatus(null);
     if (s.page?.glows?.length) this.app.queueSave?.(s.page);
@@ -1182,6 +1186,7 @@ Read their writing in that context and decide:
     if (s?.page && (String(part?.type || '').toLowerCase() === 'diagram' || part?.scene) && kind && kind !== 'none') {
       const what = part.scene ? `textbook scene: ${part.scene}` : part._real ? `textbook picture: ${part._real.source?.title || ''}` : `${kind}${part._check != null ? ` (AI drawing, check: ${part._check})` : ''}`;
       s.page.diagrams = [...(s.page.diagrams || []), { search: String(part.scene || part.search || part.topic || this.app.lesson()?.topic || ''), source: what, real: !!part._real }].slice(-6);
+      (s.pics ||= []).push(what);
       this.app.queueSave?.(s.page);
     }
     if (!/^(check|quiz)$/i.test(String(part?.type || ''))) return;

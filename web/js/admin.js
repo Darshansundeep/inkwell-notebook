@@ -52,7 +52,7 @@ $('#a-signout').onclick = () => { account.signOut(); showLogin(); };
 
 // ---------------------------------------------------------------- tabs
 
-const TABS = { overview, models, users, invites, settingsTab, diagrams, reports };
+const TABS = { overview, models, users, invites, settingsTab, diagrams, reports, answers };
 let tab = 'overview';
 $$('#a-tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
 function render() {
@@ -417,6 +417,38 @@ async function invites() {
       }))) : h('div', { class: 'a-empty' }, 'No invites yet.'));
 }
 
+// ---------------------------------------------------------------- answers
+
+let answerFilter = 'all';
+async function answers() {
+  const { rows, week } = await api(`answers&filter=${answerFilter}`);
+  const pct = week.liked + week.disliked ? Math.round(week.liked / (week.liked + week.disliked) * 100) : null;
+  const chip = (key, label) => h('button', { class: 'chip' + (answerFilter === key ? ' active' : ''), onclick: () => { answerFilter = key; render(); } }, label);
+  $('#a-body').replaceChildren(
+    h('h2', {}, 'Answers'),
+    h('p', { class: 'lead' }, 'What learners ask and what Inkwell answered, with their 👍/👎 and repeats. A question asked again soon after a similar one is a sign the first answer didn\'t work. Learners\' questions are private: let learners and parents know admins can see them.'),
+    h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
+      tile('Answers, last 7 days', n(week.answers)), tile('Liked', pct == null ? '–' : `${pct}%`, `${week.liked} 👍 · ${week.disliked} 👎`),
+      tile('Disliked', n(week.disliked), 'need a look'), tile('Asked again', n(week.repeated), 'questions repeated soon after')),
+    week.topRepeated?.length ? h('div', { class: 'card' }, h('h3', {}, 'Most repeated topics this week'),
+      h('div', { class: 'm-meta' }, ...week.topRepeated.map(([t, c]) => h('span', { class: 'chip-soft' }, `${t} · asked again ${c}×`)))) : null,
+    h('div', { class: 'a-row' }, chip('all', 'All'), chip('disliked', '👎 Disliked'), chip('liked', '👍 Liked'), chip('repeated', '🔁 Asked again')),
+    rows.length ? h('div', { class: 'ans-list' }, ...rows.map(answerCard)) : h('div', { class: 'a-empty' }, answerFilter === 'all' ? 'No answers yet. They appear here as learners ask questions.' : 'Nothing here yet.'));
+}
+function answerCard(r) {
+  const body = h('div', { class: 'ans-text' }, String(r.response || '').slice(0, 4000));
+  const more = String(r.response || '').length > 420 ? h('button', { class: 'btn sm ghost', onclick: e => { body.classList.toggle('open'); e.currentTarget.textContent = body.classList.contains('open') ? 'Show less' : 'Show all'; } }, 'Show all') : null;
+  return h('article', { class: 'ans-card' + (r.rating === -1 ? ' bad' : '') },
+    h('div', { class: 'ans-head' },
+      h('b', {}, r.question || '(question)'),
+      h('span', { class: 'hint' }, `${loginName(r.profiles?.email || '')} · ${fmtDate(new Date(r.at).getTime())}${r.topic ? ` · ${r.topic}` : ''}${r.kind !== 'lesson' ? ` · ${{ answer: 'answer to Your turn', hint: 'hint', drawing: 'drawing feedback', review: 'review' }[r.kind] || r.kind}` : ''}`)),
+    h('div', { class: 'm-meta' },
+      r.rating === 1 ? h('span', { class: 'pill-status on' }, '👍 Liked') : r.rating === -1 ? h('span', { class: 'pill-status bad' }, `👎 ${r.rating_note || 'Disliked'}`) : null,
+      r.repeats ? h('span', { class: 'pill-status bad' }, `🔁 asked again ${r.repeats}×`) : r.repeat_of ? h('span', { class: 'chip-soft' }, '🔁 a repeat') : null,
+      ...(r.pictures || []).map(p => h('span', { class: 'chip-soft' }, p))),
+    body, more);
+}
+
 // ---------------------------------------------------------------- reports
 
 const KIND_LABEL = { picture: 'Wrong picture', label: 'Wrong label', explanation: 'Mistake in explanation', age: 'Not suitable for age', other: 'Other' };
@@ -445,7 +477,7 @@ async function reports() {
 
 const kb = b => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 async function diagrams() {
-  const [{ rows, totalBytes }, gaps] = await Promise.all([api('diagrams'), api('gaps').catch(() => [])]);
+  const [{ rows, totalBytes }, gaps, drawings] = await Promise.all([api('diagrams'), api('gaps').catch(() => []), api('drawings').catch(() => [])]);
   const found = rows.filter(r => r.status === 'auto' || r.status === 'pinned');
   const topic = h('input', { class: 'a-search', style: { maxWidth: '220px', backgroundImage: 'none', paddingLeft: '12px' }, placeholder: 'Topic, e.g. human heart' });
   const file = h('input', { class: 'a-search', style: { maxWidth: '360px', backgroundImage: 'none', paddingLeft: '12px' }, placeholder: 'Commons file, e.g. Heart diagram-en.svg' });
@@ -472,6 +504,17 @@ async function diagrams() {
           h('td', {}, fmtDate(new Date(g.last_at).getTime())),
           h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => { await api('gap_done', { key: g.key }); render(); }) }, 'Done'))))))
         : h('p', { class: 'hint' }, 'Nothing yet. Topics appear here as learners ask about things that have no textbook scene.')),
+    h('div', { class: 'card' }, h('h3', {}, 'Shared drawings'),
+      h('p', { class: 'card-sub' }, 'Drawings learners asked for in "Draw anything". Approve them to list them under "Popular to draw" for everyone (learners type the names themselves, so check them first). Blocked drawings are never shown again.'),
+      drawings.length ? h('div', { class: 'a-table-wrap flat' }, h('table', { class: 'a-table' },
+        h('tr', {}, ...['Drawing', 'Status', 'Used', 'Asked by', ''].map(t => h('th', {}, t))),
+        ...drawings.map(d => h('tr', {},
+          h('td', {}, h('b', {}, d.name)), h('td', {}, h('span', { class: 'pill-status ' + (d.status === 'ok' ? 'on' : d.status === 'blocked' ? 'bad' : 'off') }, { ok: 'Approved', blocked: 'Blocked', pending: 'Waiting' }[d.status] || d.status)),
+          h('td', { class: 'num' }, String(d.uses || 0)), h('td', {}, loginName(d.profiles?.email || '')),
+          h('td', {}, h('div', { class: 'a-row', style: { margin: 0 } },
+            d.status !== 'ok' ? h('button', { class: 'btn sm', onclick: run(async () => { await api('drawing_status', { key: d.key, status: 'ok' }); render(); }) }, 'Approve') : null,
+            d.status !== 'blocked' ? h('button', { class: 'btn sm ghost danger', onclick: run(async () => { await api('drawing_status', { key: d.key, status: 'blocked' }); render(); }) }, 'Block') : null))))))
+        : h('p', { class: 'hint' }, 'None yet.')),
     h('div', { class: 'card' }, h('h3', {}, 'Prepare the library'),
       h('p', { class: 'card-sub' }, `Finds, converts and AI-checks diagrams for ${CURRICULUM.length} common school topics ahead of time, slowly and politely, so learners get a ready, checked diagram instantly. Keep this tab open while it runs; it pauses by itself when Wikimedia asks it to.`),
       h('div', { class: 'home-meter prep-meter' }, bar), h('div', { class: 'a-row', style: { alignItems: 'center', marginBottom: 0 } }, status, h('div', { class: 'spacer' }), startBtn), log),
