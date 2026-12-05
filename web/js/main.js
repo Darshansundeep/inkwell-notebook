@@ -1124,7 +1124,13 @@ if ('serviceWorker' in navigator && window.isSecureContext && APP_VERSION !== 'd
       const w = reg.installing;
       w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(w); });
     });
-    setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
+    // Look for a new version every minute while the app is in use, and whenever it comes back to the front
+    // (phones keep a home-screen app open for days, so waiting for a fresh launch is not enough).
+    const check = () => { if (!document.hidden && navigator.onLine) reg.update().catch(() => {}); };
+    setInterval(check, 60 * 1000);
+    document.addEventListener('visibilitychange', check);
+    addEventListener('focus', check);
+    addEventListener('online', check);
   }).catch(e => console.warn('Service worker failed', e));
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', async () => {
