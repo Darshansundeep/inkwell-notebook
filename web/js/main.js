@@ -730,7 +730,7 @@ $('#start-btn').onclick = () => {
   if (!p) { if (account.hosted) return showAuth(); toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   const strokes = questionInk();
   if (!strokes.length) return toast(app.nb?.lesson?.awaiting ? 'Write your answer on the page, then tap Check answer.' : 'Write your question on the page, then tap Teach me.');
-  if (!p.vision && !app.nb?.lesson?.trace) return toast(`"${p.name}" can't read handwriting. Choose a vision model in Settings, or use ⋯ → Type a question instead.`, 8000);
+  if (!p.vision && !app.nb?.lesson?.trace) return toast(`"${p.name}" can't read handwriting. Choose a vision model in Settings, or use ⋯ → Use the keyboard instead.`, 8000);
   if (app.nb?.lesson?.trace) { editor.clearSelection(); return scoreTracing(strokes); }
   const lines = inkLines(strokes);
   const image = strokesImage(strokes, editor.page.template, 1100, lines);
@@ -1678,7 +1678,7 @@ const TOUR = [
   ['#start-btn', 'Then tap Teach me. Inkwell answers right on the page, with a drawing that explains it.'],
   ['#tools', 'Pen, pencil, marker, highlighter, eraser and select. Tap the colour dot to change colour and size.'],
   ['#session-timer', 'Your session clock. Tap it to take a break or end the session. The ring next to it is your daily goal.'],
-  ['#more', 'More: type a question, see My learning, Learn to draw, and export pages.'],
+  ['#more', 'More: My learning, Learn to draw, export pages, or the keyboard if you can\'t write.'],
 ];
 let tourStep = -1;
 function startTour() {

@@ -322,7 +322,7 @@
     <button data-act="learning"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>My learning</button>
     <button data-act="report"><svg viewBox="0 0 24 24"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Something's wrong</button>
     <button data-act="draw"><svg viewBox="0 0 24 24"><path d="M3 21c3 0 5-2 5-5a3 3 0 016 0c0 2-2 3-2 5"/><path d="M14 3l7 7-6 6-7-7z"/></svg>Learn to draw</button>
-    <button data-act="type"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Type a question instead</button>
+    <button data-act="type"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Use the keyboard instead</button>
     <hr>
     <button data-act="png"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg>Export page as image</button>
     <button data-act="pdf"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6"/></svg>Export notebook as PDF</button>
@@ -342,7 +342,7 @@
 <!-- ============================================================ dialogs -->
 <dialog id="type-dlg" class="sheet">
   <form method="dialog" id="type-form">
-    <h3>Type a question</h3>
+    <h3>Ask with the keyboard</h3>
     <textarea id="type-q" rows="3" placeholder="e.g. Explain how rainbows form"></textarea>
     <div class="ask-foot"><div class="spacer"></div>
       <button type="button" class="btn ghost" id="type-cancel">Cancel</button>
@@ -401,7 +401,7 @@
     <p class="hint">Pick something to draw. Inkwell shows it one simple shape at a time.</p>
     <div class="draw-grid" id="draw-grid"></div>
     <div class="draw-busy hidden" id="draw-busy" role="status"><span class="dots"><i></i><i></i><i></i></span><b id="draw-busy-text">Designing your drawing…</b><small>The first time anyone asks for a drawing it can take a minute or two. After that it is instant for everyone.</small><button type="button" class="btn ghost" id="draw-busy-cancel">Cancel</button></div>
-    <div class="draw-any"><input id="draw-any" maxlength="40" placeholder="Or type anything: a giraffe, a train, a castle…" autocomplete="off"><button type="button" class="btn" id="draw-any-go">Draw it</button></div>
+    <div class="draw-any"><input id="draw-any" maxlength="40" placeholder="Or write what you want to draw: a giraffe, a train…" autocomplete="off"><button type="button" class="btn" id="draw-any-go">Draw it</button></div>
     <div class="field">How do you want to practise?</div>
     <div class="seg draw-levels" id="draw-level">
       <button type="button" data-level="trace" class="active">Trace<small>Follow the dotted lines</small></button>
