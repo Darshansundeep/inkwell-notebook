@@ -29,11 +29,24 @@ export class Editor {
       c.className = 'layer layer-' + name;
       stage.append(c);
       this.cv[name] = c;
-      this.ctx[name] = c.getContext('2d', name === 'paper' ? { alpha: false } : name === 'live' ? { desynchronized: true } : {});
+      // Plain canvases: an "opaque" paper layer shows black on some Android phones when the graphics chip
+      // drops it, and "low-latency" (desynchronized) canvases misbehave on some Android graphics chips.
+      this.ctx[name] = c.getContext('2d');
+      // If the phone drops a layer's drawing (graphics memory), draw everything again when it comes back.
+      c.addEventListener('contextlost', e => e.preventDefault());
+      c.addEventListener('contextrestored', () => this.redrawAll());
     }
     this.cache = document.createElement('canvas');
     this.cctx = this.cache.getContext('2d');
+    this.cache.addEventListener('contextlost', e => { e.preventDefault(); this.cacheBroken = true; this.markDirty('paper'); });
+    this.cache.addEventListener('contextrestored', () => { this.cacheBroken = false; this.redrawAll(); });
+    // Coming back to the app (phones may drop canvas memory while it is in the background): redraw.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.redrawAll(); });
     this.cacheScale = 0;
+    // Phones draw the page straight from its strokes every time instead of keeping a page-sized image:
+    // that image is what some phones' graphics chips silently drop (writing then vanishes after lifting
+    // the finger). A phone's page is small enough for this to stay smooth.
+    this.direct = Math.min(screen.width, screen.height) < 600;
     this.view = { z: 0.5, tx: 0, ty: 0 };
     this.W = 0; this.H = 0; this.dpr = 1;
     this.tool = 'pen'; this.color = COLORS[0]; this.size = SIZES[0];
@@ -132,6 +145,12 @@ export class Editor {
     if (d.has('ai')) { this.applyView(this.ctx.ai); this.aiDraw?.(this.ctx.ai); }
     if (d.has('overlay')) this.renderOverlay();
   }
+  redrawAll() {
+    if (!this.page) return;
+    this.cacheScale = 0;   // forces the page image to be rebuilt (and checked)
+    this.rebuildCache();
+    this.markDirty('paper', 'live', 'ai', 'overlay');
+  }
   ensureCache() {
     const cs = Math.min(this.view.z * this.dpr, MAX_CACHE_SCALE);
     if (Math.abs(cs - this.cacheScale) > 0.01) this.rebuildCache();
@@ -139,8 +158,15 @@ export class Editor {
   rebuildCache() {
     if (!this.page) return;
     const cs = Math.min(this.view.z * this.dpr, MAX_CACHE_SCALE);
+    if (this.direct) {   // phones: no page image at all (see constructor)
+      this.cacheBroken = true; this.cacheScale = cs;
+      if (this.cache.width > 1) this.cache.width = this.cache.height = 1;
+      this.markDirty('paper', 'overlay');
+      return;
+    }
     const w = Math.round(PAGE_W * cs), h = Math.round(PAGE_H * cs);
-    if (this.cache.width !== w || this.cache.height !== h) { this.cache.width = w; this.cache.height = h; this.cacheBroken = !canvasWorks(this.cctx); }
+    if (this.cache.width !== w || this.cache.height !== h) { this.cache.width = w; this.cache.height = h; }
+    this.cacheBroken = this.direct || !canvasWorks(this.cctx);
     this.cacheScale = cs;
     const c = this.cctx;
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h);
