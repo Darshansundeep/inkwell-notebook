@@ -22,7 +22,7 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 - [x] B2 Animated diagrams: parts glow as they are explained; "Show me again" replays
 - [x] B3 Hints shown beside the question, not on a new page
 - [x] B4 Long answers don't pull the learner away from the page they are reading
-- [ ] B5 Hindi, Chinese, Arabic and emoji written in clear print instead of disappearing
+- [x] B5 Hindi, Chinese, Arabic and emoji written in clear print instead of disappearing
 
 ## C. Learn to draw
 - [ ] C1 "Draw anything": the AI designs step-by-step drawings for any subject and checks its own result

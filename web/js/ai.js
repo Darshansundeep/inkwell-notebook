@@ -448,7 +448,7 @@ Read their writing in that context and decide:
         this.enqueue(s, dot, { color, size: 3.4 });
       }
       let x = x0;
-      for (const word of l.text.split(' ')) {
+      for (const word of s.hand.words(l.text)) {
         for (const st of s.hand.line(word, x, s.y, sc)) this.enqueue(s, st, { color, size });
         x += s.hand.measure(word, sc) + space;
         this.pause(s, /[.!?]$/.test(word) ? 650 : /[,;:]$/.test(word) ? 300 : 110);
