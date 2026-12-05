@@ -14,13 +14,137 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="css/app.css">
-<title>Inkwell</title>
+<title>Inkwell · The notebook that teaches</title>
+<meta name="description" content="Write any question by hand. Inkwell answers on the page in handwriting, with real textbook diagrams, then checks your work like a patient tutor.">
 </head>
 <body>
 
 <!-- ============================================================ sign in (hosted beta) -->
+<!-- ============================================================ landing (hosted, signed out) -->
+<section id="landing" class="view hidden" aria-label="Inkwell">
+  <header class="ld-nav">
+    <a class="ld-brand" href="#landing-top">
+      <svg viewBox="0 0 32 32" class="logo"><rect x="6" y="3" width="20" height="26" rx="3" class="logo-page"/><path d="M10 11h12M10 16h12M10 21h8" class="logo-lines"/><path d="M19 24l8-10 2 1.6-8 10-3 1z" class="logo-pen"/></svg>
+      <span>Inkwell</span>
+    </a>
+    <nav class="ld-links"><a href="#ld-how">How it works</a><a href="#ld-features">Features</a><a href="#ld-parents">For parents</a></nav>
+    <div class="ld-nav-cta">
+      <button class="ld-btn ghost" data-auth="login">Sign in</button>
+      <button class="ld-btn primary" data-auth="signup">Get started</button>
+    </div>
+  </header>
+
+  <main id="landing-top">
+    <section class="ld-hero">
+      <div class="ld-hero-copy reveal">
+        <span class="ld-eyebrow"><i></i>Private beta · by invitation</span>
+        <h1>The notebook<br>that teaches.</h1>
+        <p class="ld-lead">Write any question by hand. Inkwell answers right on the page, in handwriting and with real textbook diagrams, then checks your work like a patient tutor.</p>
+        <div class="ld-cta">
+          <button class="ld-btn primary lg" data-auth="login">Sign in</button>
+          <button class="ld-btn ghost lg" data-auth="signup">I have an invite</button>
+        </div>
+        <p class="ld-fine">Works on iPad, Android tablets and phones. Nothing to install from an app store.</p>
+      </div>
+      <figure class="ld-device reveal">
+        <img src="img/landing/hero-heart.webp" width="1600" height="1200" alt="Inkwell on an iPad: a labelled textbook diagram of the human heart drawn in ink, with a handwritten explanation below it" fetchpriority="high">
+      </figure>
+    </section>
+
+    <section class="ld-proof" aria-label="Highlights">
+      <div><b>Handwritten</b><span>answers, written as you watch</span></div>
+      <div><b>Textbook</b><span>diagrams, labelled for the lesson</span></div>
+      <div><b>Adaptive</b><span>pace and difficulty for each learner</span></div>
+      <div><b>Visible</b><span>progress for learners and parents</span></div>
+    </section>
+
+    <section id="ld-how" class="ld-section">
+      <div class="ld-head reveal">
+        <span class="ld-kicker">How it works</span>
+        <h2>Like a great tutor sitting beside you</h2>
+        <p>No typing, no searching, no distractions. Just a page, a pencil and someone who explains.</p>
+      </div>
+      <ol class="ld-steps">
+        <li class="reveal"><span class="ld-num">1</span><h3>Write your question</h3><p>On the page, with a stylus or a finger. Any subject, at any level, in your own words.</p></li>
+        <li class="reveal"><span class="ld-num">2</span><h3>Tap “Teach me”</h3><p>Inkwell reads your handwriting and explains on the page, drawing the diagram first and then writing it out step by step.</p></li>
+        <li class="reveal"><span class="ld-num">3</span><h3>Practise and grow</h3><p>A question to try, kind and specific marking, hints when you are stuck, and the next step when you are ready.</p></li>
+      </ol>
+    </section>
+
+    <section id="ld-features" class="ld-section">
+      <div class="ld-feature reveal">
+        <div class="ld-feature-copy">
+          <span class="ld-kicker">Visual by default</span>
+          <h2>Every answer, explained with a picture</h2>
+          <p>Real textbook diagrams from open libraries are redrawn in ink and labelled for the lesson. Fractions, number lines and equal groups are drawn to scale, so the picture is always right.</p>
+          <ul class="ld-ticks"><li>Labelled diagrams of the heart, the eye, flowers, cells, machines and more</li><li>Multi-part questions get a page and a diagram for each part</li><li>Ask a question halfway through and it adapts</li></ul>
+        </div>
+        <figure class="ld-shot"><img src="img/landing/flower.webp" width="1100" height="855" loading="lazy" alt="A notebook page with a labelled diagram of a flower and a handwritten explanation of pollination"></figure>
+      </div>
+      <div class="ld-feature flip reveal">
+        <div class="ld-feature-copy">
+          <span class="ld-kicker">Practice that builds confidence</span>
+          <h2>Checks work the way a good teacher does</h2>
+          <p>Every lesson ends with a question to try. Inkwell marks the answer with a tick and stars, says what was right, gently circles the step that went wrong, and makes the next question a little harder or easier.</p>
+          <ul class="ld-ticks"><li>Three levels of hints, never the answer straight away</li><li>Regular check-ins: keep practising or move on</li><li>Daily review of earlier topics so they stick</li></ul>
+        </div>
+        <figure class="ld-shot"><img src="img/landing/marking.webp" width="1000" height="730" loading="lazy" alt="A handwritten answer marked correct with a green tick, three stars and the words Brilliant, that is right"></figure>
+      </div>
+      <div class="ld-feature reveal">
+        <div class="ld-feature-copy">
+          <span class="ld-kicker">Personal</span>
+          <h2>It gets to know every learner</h2>
+          <p>Inkwell remembers what each learner enjoys, what they find hard and which explanations work for them. It builds on what they have mastered, slows down where they struggle and brings back topics before they are forgotten.</p>
+          <ul class="ld-ticks"><li>Topics, scores and time learning at a glance</li><li>The same progress on every device they sign in to</li><li>A weekly report for parents</li></ul>
+        </div>
+        <figure class="ld-shot"><img src="img/landing/progress.webp" width="1400" height="973" loading="lazy" alt="The My learning dashboard showing time learned each day, topics learned, answers right and a learning path"><figcaption>Sample learner</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="ld-section">
+      <div class="ld-grid">
+        <div class="reveal"><svg viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg><h3>Write mid-answer</h3><p>Ask while it is still writing. It pauses, reads your note, and answers or carries on.</p></div>
+        <div class="reveal"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20V3H6.5A2.5 2.5 0 004 5.5z"/><path d="M4 19.5A2.5 2.5 0 006.5 22H20v-5"/></svg><h3>Any subject</h3><p>Maths, science, languages, history, geography. Explained at the learner's level.</p></div>
+        <div class="reveal"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><h3>Healthy habits</h3><p>Daily goals, gentle break reminders and a session clock, so learning stays fresh.</p></div>
+        <div class="reveal"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><h3>Works everywhere</h3><p>iPad, Android tablets and phones, with a pencil or a finger. Add it to the home screen like an app.</p></div>
+        <div class="reveal"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><h3>Calm by design</h3><p>A paper page, no feeds, no ads. The toolbar fades away while you write.</p></div>
+        <div class="reveal"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg><h3>Private by default</h3><p>Each learner's record belongs to their account. No ads and no tracking.</p></div>
+      </div>
+    </section>
+
+    <section id="ld-parents" class="ld-section ld-parents">
+      <div class="ld-parents-copy reveal">
+        <span class="ld-kicker">For parents and teachers</span>
+        <h2>Safe, kind and in your control</h2>
+        <ul class="ld-ticks big">
+          <li><b>Child-safe mode.</b> Age-appropriate answers that never ask for personal details and steer gently back to learning.</li>
+          <li><b>A parents' area behind a PIN</b>, with a weekly report of what was learned and how answers went.</li>
+          <li><b>Nothing hidden.</b> See everything Inkwell remembers about a learner, and remove anything with one tap.</li>
+          <li><b>Encouragement, not pressure.</b> Mistakes are met with “good try, let's look again”, never a red X on its own.</li>
+        </ul>
+      </div>
+      <figure class="ld-phone reveal"><img src="img/landing/phone-flower.webp" width="600" height="954" loading="lazy" alt="Inkwell on a phone, showing a labelled flower diagram"></figure>
+    </section>
+
+    <section class="ld-final reveal">
+      <h2>Ready to open your notebook?</h2>
+      <p>Inkwell is in a private beta. Sign in with your account, or use the invite code you were given.</p>
+      <div class="ld-cta center">
+        <button class="ld-btn light lg" data-auth="login">Sign in</button>
+        <button class="ld-btn outline-light lg" data-auth="signup">I have an invite</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="ld-foot">
+    <span>© 2026 Inkwell · Private beta</span>
+    <span>Textbook diagrams come from Wikimedia Commons under open licences and are credited on every page they appear.</span>
+  </footer>
+</section>
+
 <section id="auth" class="view hidden">
   <div class="auth-box">
+    <button type="button" class="auth-back" id="auth-back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Back</button>
     <svg viewBox="0 0 32 32" class="logo auth-logo"><rect x="6" y="3" width="20" height="26" rx="3" class="logo-page"/><path d="M10 11h12M10 16h12M10 21h8" class="logo-lines"/><path d="M19 24l8-10 2 1.6-8 10-3 1z" class="logo-pen"/></svg>
     <h1>Inkwell</h1>
     <p class="auth-sub">The notebook that teaches</p>

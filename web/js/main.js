@@ -1479,13 +1479,40 @@ function setAuthMode(mode) {
   $('#au-pass').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
   $('#au-msg').textContent = '';
 }
-function showAuth(message) {
+function showAuth(message, mode) {
   writer.stop();
-  for (const v of ['#library', '#editor', '#dashboard']) $(v).classList.add('hidden');
+  for (const v of ['#library', '#editor', '#dashboard', '#landing']) $(v).classList.add('hidden');
   $('#auth').classList.remove('hidden');
+  if (mode) authMode = mode;
   setAuthMode(authMode);
-  if (message) $('#au-msg').textContent = message;
+  $('#au-msg').textContent = message || '';
+  setTimeout(() => $('#au-email').focus(), 50);
 }
+
+// The public front page for visitors who are not signed in (hosted beta only).
+let landingReady = false;
+function showLanding() {
+  writer.stop();
+  for (const v of ['#library', '#editor', '#dashboard', '#auth']) $(v).classList.add('hidden');
+  const L = $('#landing');
+  L.classList.remove('hidden');
+  if (landingReady) return;
+  landingReady = true;
+  $$('#landing [data-auth]').forEach(b => b.onclick = () => showAuth('', b.dataset.auth));
+  // In-page links scroll inside the landing view.
+  $$('#landing a[href^="#"]').forEach(a => a.onclick = e => {
+    const t = L.querySelector(a.getAttribute('href'));
+    if (!t) return;
+    e.preventDefault();
+    L.scrollTo({ top: a.getAttribute('href') === '#landing-top' ? 0 : t.offsetTop - 70, behavior: 'smooth' });
+  });
+  const reveal = els => els.forEach(el => el.classList.add('in'));
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { root: L, rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    $$('#landing .reveal').forEach(el => io.observe(el));
+  } else reveal($$('#landing .reveal'));
+}
+$('#auth-back').onclick = () => showLanding();
 $$('#auth-seg button').forEach(b => b.onclick = () => setAuthMode(b.dataset.mode));
 $('#auth-form').onsubmit = async e => {
   e.preventDefault();
@@ -1508,7 +1535,7 @@ $('#acct-signout').onclick = () => {
   if (!confirm('Sign out of Inkwell on this device? Your notebooks stay on this device.')) return;
   account.signOut();
   $('#settings-dlg').close();
-  showAuth();
+  showLanding();
 };
 
 // ---------------------------------------------------------------- start
@@ -1537,7 +1564,7 @@ function showAdminLinks(isAdmin) {
   await account.detect();
   if (account.hosted) {
     const me = account.signedIn ? await account.me() : null;
-    if (!me) return showAuth();
+    if (!me) return showLanding();
     showAdminLinks(me.role === 'admin');
     // Bring this learner's profile, memories and record to this device (don't wait long if offline).
     await Promise.race([sync.start(me.id), new Promise(r => setTimeout(r, 6000))]);

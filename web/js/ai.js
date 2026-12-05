@@ -55,8 +55,14 @@ function sections(parts) {
   for (const sec of out) {
     const types = sec.parts.map(p => String(p.type || '').toLowerCase());
     const explained = sec.parts.filter(p => /^(text|bullet|list|step|)$/.test(String(p.type || '').toLowerCase()) && !p.kind).map(p => String(p.text || '')).join(' ');
-    sec.lesson = (types.some(t => /^(heading|title|section)$/.test(t)) || explained.length > 120)
-      && !types.some(t => /^(feedback|verdict|score|grade|trace|choice|hint)$/.test(t));
+    const fb = sec.parts.find(p => /^(feedback|verdict)$/i.test(String(p.type || '')));
+    if (fb) {
+      // A wrong or partly right answer is re-explained, and that explanation needs a picture too.
+      sec.lesson = verdict(fb) !== 'correct' && explained.length > 80 && !types.some(t => /^(score|grade|trace)$/.test(t));
+    } else {
+      sec.lesson = (types.some(t => /^(heading|title|section)$/.test(t)) || explained.length > 120)
+        && !types.some(t => /^(score|grade|trace|choice|hint)$/.test(t));
+    }
   }
   return out.filter(sec => sec.parts.length);
 }
@@ -258,7 +264,7 @@ Already written: ${s.interrupt.written || '(nothing yet)'}
 Not yet written: ${s.interrupt.rest || '(nothing - you had finished)'}
 Read their writing in that context and decide:
 - A note, copying, working along, or a doodle (not a request) -> reply with ONLY {"type":"question","text":"..."} and {"type":"continue"}; you then carry on where you stopped.
-- A question or comment about what you are explaining -> answer it briefly and clearly, with a small diagram if it helps and no check question; then end with {"type":"continue"} if the rest of your earlier answer is still useful.
+- A question or comment about what you are explaining -> answer it briefly and clearly WITH a small diagram that shows the answer (no check question); then end with {"type":"continue"} if the rest of your earlier answer is still useful.
 - A different request, "stop", or they show they already understand -> answer that instead, and do NOT add {"type":"continue"}; the rest of the earlier answer is dropped.`);
     if (s.inkLines.length > 1) out.push(`The learner's writing has ${s.inkLines.length} lines; they are numbered 1-${s.inkLines.length} from the top in the image.`);
     return out.length ? '\n\n' + out.join('\n') : '';
