@@ -74,6 +74,7 @@ export const GET = handle(async request => {
     const { state, log } = await loadLearner(id, { logLimit: 3000 });
     return json({ state, log });
   }
+  if (action === 'reports') return json(await db('reports?select=*,profiles(email)&order=status.asc,created_at.desc&limit=300'));
   if (action === 'invites') return json(await db('invites?select=*&order=created_at.desc'));
   if (action === 'diagrams') {
     const rows = await db('diagrams?select=key,query,status,source_title,source_page,license,author,size_bytes,uses,updated_at,excluded&order=updated_at.desc&limit=1000');
@@ -164,6 +165,7 @@ export const POST = handle(async request => {
     await saveDiagram(key, search, d, 'auto', row?.excluded);
     return json({ status: 'found', title: d.source.title, labels: d.parts.length });
   }
+  if (action === 'report_resolve') { await db(`reports?id=eq.${q(b.id)}`, { method: 'PATCH', body: { status: b.open ? 'open' : 'resolved' } }); return json({ ok: true }); }
   if (action === 'invite_delete') { await db(`invites?code=eq.${q(b.code)}`, { method: 'DELETE' }); return json({ ok: true }); }
 
   if (action === 'diagram_block') {

@@ -89,3 +89,4 @@ code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .role-row { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 6px; }
 @media (max-width: 600px) { .grid3 { grid-template-columns: 1fr; } }
+.muted-row td { opacity: .55; }

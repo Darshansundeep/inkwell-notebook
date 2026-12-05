@@ -147,6 +147,7 @@ export class MagicWriter {
       await Promise.all(reals.map(async p => {
         try { p._real = await this.app.realDiagram(String(p.search || p.topic || p.query || s.question || ''), (p.labels || []).map(String).slice(0, 8)); } catch { p._real = null; }
         if (!p._real) { p.kind = 'none'; return; }
+        (s.realUsed ||= []).push({ search: String(p.search || p.topic || ''), source: p._real.source?.title || '' });
         // The AI check: once per diagram (verdicts are saved and shared), before any child sees it.
         const r = p._real, want = (p.labels || []).map(String);
         const pending = candidateLabels(r, want).filter(l => !(r.verified && l.part in r.verified));
@@ -896,6 +897,7 @@ Read their writing in that context and decide:
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
     }
     this.app.aiStatus(null);
+    if (s.realUsed?.length && s.page) { s.page.diagrams = [...(s.page.diagrams || []), ...s.realUsed].slice(-6); this.app.queueSave?.(s.page); }
     if (s.page?.glows?.length) this.app.queueSave?.(s.page);
     if (s.deeper && !s.silent) this.app.offerDeeper?.(s.deeper);
     if (s.page?.glows?.length && !s.silent) this.app.offerReplay?.(s.page);

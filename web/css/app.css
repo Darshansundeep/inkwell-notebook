@@ -813,3 +813,7 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
 .draw-any { display: flex; gap: 8px; margin: -4px 0 14px; }
 .draw-any input { flex: 1; font: inherit; font-size: 16px; padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(28, 24, 16, .14); background: #fffdf9; }
 .draw-tile.shared small { color: var(--accent, #2b55c9); }
+
+.report-kinds { display: grid; gap: 8px; margin: 6px 0 12px; }
+.report-kinds label { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid rgba(28, 24, 16, .1); border-radius: 12px; cursor: pointer; font-size: 15.5px; }
+.report-kinds label.hidden { display: none; }

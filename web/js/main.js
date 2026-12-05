@@ -574,6 +574,7 @@ $('#more-menu').addEventListener('click', async e => {
   if (act === 'type') openTypeDialog();
   else if (act === 'learning') showDashboard('editor');
   else if (act === 'draw') openDrawPicker();
+  else if (act === 'report') openReport();
   else if (act === 'png') exportPNG();
   else if (act === 'pdf') exportPDF();
   else if (act === 'clear') {
@@ -1569,10 +1570,35 @@ $('#feedback').addEventListener('click', e => {
   if (!kind) return;
   $('#feedback').classList.add('hidden');
   if (kind === 'close') return;
+  if (kind === 'report') return openReport();
   profile.feedback(kind, fbTopic);
   learnlog.add({ kind: 'feedback', rating: kind, topic: String(fbTopic || '').slice(0, 80), kinds: app.lesson()?.kinds || [] });
   toast(kind === 'right' ? "Great, I'll keep this level." : kind === 'easy' ? "Got it, I'll go a bit deeper next time." : "Got it, I'll explain more simply next time.");
 });
+
+// ---------------------------------------------------------------- "Something's wrong"
+
+function openReport() {
+  const dlg = $('#report-dlg');
+  const dia = editor.page?.diagrams?.at(-1);
+  $$('#report-kinds input').forEach(i => { i.checked = i.value === (dia ? 'label' : 'other'); i.closest('label').classList.toggle('hidden', !dia && (i.value === 'picture' || i.value === 'label')); });
+  $('#report-note').value = '';
+  $('#report-cancel').onclick = () => dlg.close();
+  $('#report-form').onsubmit = async e => {
+    e.preventDefault();
+    const kind = $('#report-kinds input:checked')?.value || 'other';
+    const turn = app.conversation?.().at(-1) || {};
+    dlg.close();
+    if (!account.hosted) { toast('Thank you. (Reports are collected on the hosted Inkwell.)'); return; }
+    try {
+      const r = await fetch('/api/report', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ kind, note: $('#report-note').value.trim(), question: turn.q || '', answer: turn.a || '', topic: app.lesson()?.topic || '', diagram: (kind === 'picture' || kind === 'label') ? dia?.search : null, source: dia?.source }) });
+      const j = await r.json().catch(() => ({}));
+      toast(j.action === 'replaced' ? 'Thank you! That picture has been set aside; a better one will be found.' : j.action === 'rechecked' ? 'Thank you! The labels will be checked again.' : 'Thank you! The Inkwell team will look at it.', 5000);
+    } catch { toast('Thank you. It could not be sent right now; please try again later.'); }
+  };
+  dlg.showModal();
+}
 
 // ---------------------------------------------------------------- first-use guidance
 

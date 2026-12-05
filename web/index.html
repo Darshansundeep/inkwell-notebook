@@ -292,6 +292,7 @@
     <button class="chip" data-fb="hard">Too hard</button>
     <button class="chip" data-fb="right">Just right</button>
     <button class="chip" data-fb="easy">Too easy</button>
+    <button class="chip" data-fb="report">Something's wrong</button>
     <button class="chip ghost-x" data-fb="close" title="Close">×</button>
   </div>
 
@@ -318,6 +319,7 @@
 
   <div id="more-menu" class="popover menu hidden">
     <button data-act="learning"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>My learning</button>
+    <button data-act="report"><svg viewBox="0 0 24 24"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Something's wrong</button>
     <button data-act="draw"><svg viewBox="0 0 24 24"><path d="M3 21c3 0 5-2 5-5a3 3 0 016 0c0 2-2 3-2 5"/><path d="M14 3l7 7-6 6-7-7z"/></svg>Learn to draw</button>
     <button data-act="type"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Type a question instead</button>
     <hr>
@@ -373,6 +375,22 @@
     <div class="ask-foot"><button type="button" class="btn ghost hidden" id="pf-back">Back</button><div class="spacer"></div>
       <button type="button" class="btn ghost hidden" id="pf-skip">Skip</button>
       <button type="submit" class="btn primary" id="pf-go">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="report-dlg" class="sheet">
+  <form method="dialog" id="report-form">
+    <h3>Something's wrong?</h3>
+    <p class="hint">Thank you for telling us. Pictures and labels are checked again straight away; the team reads every report.</p>
+    <div class="report-kinds" id="report-kinds">
+      <label><input type="radio" name="rk" value="picture"> The picture is wrong</label>
+      <label><input type="radio" name="rk" value="label"> A label points to the wrong part</label>
+      <label><input type="radio" name="rk" value="explanation"> The explanation has a mistake</label>
+      <label><input type="radio" name="rk" value="age"> Not suitable for my age</label>
+      <label><input type="radio" name="rk" value="other" checked> Something else</label>
+    </div>
+    <label class="field">What did you notice? (optional) <textarea id="report-note" rows="2" maxlength="600" placeholder="e.g. the heart label points to the lungs"></textarea></label>
+    <div class="ask-foot"><div class="spacer"></div><button type="button" class="btn ghost" id="report-cancel">Cancel</button><button type="submit" class="btn primary">Send</button></div>
   </form>
 </dialog>
 

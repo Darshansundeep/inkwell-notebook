@@ -52,7 +52,7 @@ $('#a-signout').onclick = () => { account.signOut(); showLogin(); };
 
 // ---------------------------------------------------------------- tabs
 
-const TABS = { overview, models, users, invites, settingsTab, diagrams };
+const TABS = { overview, models, users, invites, settingsTab, diagrams, reports };
 let tab = 'overview';
 $$('#a-tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
 function render() {
@@ -385,6 +385,30 @@ async function invites() {
           h('td', {}, fmtDate(new Date(i.created_at).getTime())),
           h('td', {}, h('button', { class: 'btn sm ghost danger', onclick: run(async () => { if (!confirm(`Delete invite ${i.code}?`)) return; await api('invite_delete', { code: i.code }); render(); }) }, 'Delete')));
       })) : h('div', { class: 'a-empty' }, 'No invites yet.'));
+}
+
+// ---------------------------------------------------------------- reports
+
+const KIND_LABEL = { picture: 'Wrong picture', label: 'Wrong label', explanation: 'Mistake in explanation', age: 'Not suitable for age', other: 'Other' };
+async function reports() {
+  const rows = await api('reports');
+  const open = rows.filter(r => r.status === 'open');
+  $('#a-body').replaceChildren(
+    h('h2', {}, 'Reports'),
+    h('p', { class: 'lead' }, `"Something's wrong" reports from learners and parents. Reports about pictures and labels are acted on automatically (checked again, or set aside); explanations and age concerns need a person.`),
+    h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(3, 1fr)' } },
+      tile('Open', n(open.length)), tile('About pictures and labels', n(rows.filter(r => r.kind === 'picture' || r.kind === 'label').length), 'handled automatically'),
+      tile('About explanations or age', n(rows.filter(r => r.kind === 'explanation' || r.kind === 'age').length), 'need a look')),
+    rows.length ? h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table' },
+      h('tr', {}, ...['When', 'What', 'Learner', 'Topic', 'Details', ''].map(t => h('th', {}, t))),
+      ...rows.map(r => h('tr', { class: r.status === 'resolved' ? 'muted-row' : '' },
+        h('td', {}, fmtDate(new Date(r.created_at).getTime())),
+        h('td', {}, h('span', { class: 'pill-status ' + (r.status === 'open' ? 'bad' : 'off') }, KIND_LABEL[r.kind] || r.kind)),
+        h('td', {}, loginName(r.profiles?.email || '')),
+        h('td', {}, r.topic || '–', r.diagram_source ? h('div', { class: 'hint' }, r.diagram_source) : null),
+        h('td', { style: { maxWidth: '380px' } }, r.note ? h('div', {}, `"${r.note}"`) : null, r.question ? h('div', { class: 'hint' }, `Q: ${r.question.slice(0, 140)}`) : null),
+        h('td', {}, h('button', { class: 'btn sm', onclick: run(async () => { await api('report_resolve', { id: r.id, open: r.status !== 'open' }); render(); }) }, r.status === 'open' ? 'Resolve' : 'Reopen'))))))
+      : h('div', { class: 'a-empty' }, 'No reports yet.'));
 }
 
 // ---------------------------------------------------------------- diagrams

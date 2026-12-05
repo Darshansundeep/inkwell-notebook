@@ -35,7 +35,7 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 - [x] D4 An answer stopped before anything was written doesn't count
 
 ## E. Quality and trust
-- [ ] E1 "Something's wrong" button with an automatic re-check, and an admin Reports list
+- [x] E1 "Something's wrong" button with an automatic re-check, and an admin Reports list
 - [ ] E2 Fact-check of explanations by a second AI before writing
 - [ ] E3 Permanent test suite run before every release
 
