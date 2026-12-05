@@ -116,7 +116,7 @@ export async function quotaFor(profile) {
   const s = await getSettings();
   return +s.default_daily_quota || 15;
 }
-export const usedToday = userId => dbCount(`usage?user_id=eq.${q(userId)}&ok=eq.true&at=gte.${q(startOfTodayUTC())}&select=id`);
+export const usedToday = (userId, kind = 'answer') => dbCount(`usage?user_id=eq.${q(userId)}&ok=eq.true&kind=eq.${kind}&at=gte.${q(startOfTodayUTC())}&select=id`);
 
 // ---------------------------------------------------------------- key encryption (AES-256-GCM)
 

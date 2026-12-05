@@ -45,6 +45,7 @@ export const store = {
   putDiagram: (key, d) => run('diagrams', 'readwrite', s => { s.put({ key, d, at: Date.now() }); }),
   addLog: entry => run('log', 'readwrite', s => { s.put(entry); }),
   listLog: () => run('log', 'readonly', s => s.getAll()),
+  clearLog: () => run('log', 'readwrite', s => { s.clear(); }),
   putNotebook: nb => run('notebooks', 'readwrite', s => { s.put(nb); }),
   getPage: id => run('pages', 'readonly', s => s.get(id)),
   putPage: p => run('pages', 'readwrite', s => { s.put(pageRecord(p)); }),

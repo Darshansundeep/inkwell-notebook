@@ -203,7 +203,7 @@ export class MagicWriter {
     for (let attempt = 0; attempt < 2 && !ctrl.signal.aborted; attempt++) {
       const found = [];
       const parser = new PartParser(part => found.push(part));
-      for await (const d of streamText(provider, { question: ask, history: [], system: SYSTEM_PROMPT + learnerContext() }, ctrl.signal)) parser.push(d);
+      for await (const d of streamText(provider, { question: ask, history: [], system: SYSTEM_PROMPT + learnerContext(), kind: 'helper' }, ctrl.signal)) parser.push(d);
       parser.end();
       const d = found.find(x => (String(x.type || '').toLowerCase() === 'diagram' || x.kind) && !/^(real|textbook|photo)$/i.test(String(x.kind || '')));
       if (d && renders({ ...d, type: 'diagram' })) return { ...d, type: 'diagram' };
@@ -280,7 +280,8 @@ Read their writing in that context and decide:
         changed = true;
         const next = (Array.isArray(p.next) ? p.next : []).map(String).filter(Boolean).slice(0, 2);
         if (next.length) L.next = next;
-        learnlog.add({ kind: 'lesson', topic, subject, next, question: s.question || '', ...where });
+        L.kinds = [...new Set(parts.filter(x => String(x.type || '').toLowerCase() === 'diagram').map(x => String(x.kind || '').toLowerCase()).filter(k => k && k !== 'none'))].slice(0, 4);
+        learnlog.add({ kind: 'lesson', topic, subject, next, kinds: L.kinds, question: s.question || '', ...where });
       } else if (t === 'check' || t === 'quiz') {
         const check = String(p.text || p.question || '').slice(0, 300);
         if (check) { L.check = check; L.awaiting = true; L.awaitingChoice = false; L.hints = 0; L.trace = null; changed = true; }
@@ -297,7 +298,7 @@ Read their writing in that context and decide:
         L.lastResult = result; L.awaiting = false; L.trace = null; changed = true;
         if (p.mistake && result !== 'correct') L.mistakes = [...new Set([String(p.mistake).slice(0, 80), ...(L.mistakes || [])])].slice(0, 4);
         this.app.onAnswer?.(result);
-        learnlog.add({ kind: 'answer', result, level: L.level, mistake: result !== 'correct' && p.mistake ? String(p.mistake).slice(0, 80) : '', topic: String(p.topic || L.topic || s.question || 'Practice').slice(0, 80), subject: p.subject || L.subject || 'General', ...where });
+        learnlog.add({ kind: 'answer', result, kinds: L.kinds || [], level: L.level, mistake: result !== 'correct' && p.mistake ? String(p.mistake).slice(0, 80) : '', topic: String(p.topic || L.topic || s.question || 'Practice').slice(0, 80), subject: p.subject || L.subject || 'General', ...where });
         if (result === 'correct') this.app.addStar?.();
       } else if ((t === 'score' || t === 'grade') && (!p.label || /writ|trac/i.test(p.label))) {
         learnlog.add({ kind: 'handwriting', score: +p.value || +p.score || 0, max: +p.max || +p.out_of || 10, ...where });

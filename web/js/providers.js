@@ -157,7 +157,7 @@ function parseExtra(p) {
 async function* streamOpenAI(p, req, signal) {
   const res = await fetch(p.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
     method: 'POST', signal,
-    headers: { 'content-type': 'application/json', ...(p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {}) },
+    headers: { 'content-type': 'application/json', ...(p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {}), ...(req.kind && p.id === 'inkwell' ? { 'x-inkwell-kind': req.kind } : {}) },
     body: JSON.stringify({
       model: p.model, stream: true,
       messages: [{ role: 'system', content: req.system || SYSTEM_PROMPT }, ...buildMessages(req, false)],

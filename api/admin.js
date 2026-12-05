@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { handle, json, currentUser, db, rpc, readJSON, encrypt, decrypt, authApi, getSettings, startOfTodayUTC, HttpError, q, toLogin } from './_lib.js';
 import { topicKey, saveDiagram, fetchCommonsFile } from './diagram.js';
+import { loadLearner, saveLearnerState } from './learner.js';
 
 const DAY = 864e5;
 const PROVIDER_FIELDS = ['name', 'type', 'base_url', 'model', 'vision', 'active', 'priority', 'price_in', 'price_out', 'extra'];
@@ -16,24 +17,25 @@ export const GET = handle(async request => {
     since14.setUTCHours(0, 0, 0, 0);
     const [users, rows, settings] = await Promise.all([
       db('profiles?select=id,status,created_at'),
-      db(`usage?at=gte.${q(since30)}&select=at,model,input_tokens,output_tokens,cost_usd,ok,user_id&order=at.desc&limit=50000`),
+      db(`usage?at=gte.${q(since30)}&select=at,model,input_tokens,output_tokens,cost_usd,ok,user_id,kind&order=at.desc&limit=50000`),
       getSettings(),
     ]);
     const today = startOfTodayUTC(), ok = rows.filter(r => r.ok);
     const sum = (list, k) => list.reduce((a, r) => a + (+r[k] || 0), 0);
+    const isAnswer = r => (r.kind || 'answer') === 'answer';
     const days = [];
     for (let t = since14.getTime(); t <= Date.now(); t += DAY) {
       const key = new Date(t).toISOString().slice(0, 10), list = ok.filter(r => r.at.slice(0, 10) === key);
-      days.push({ day: key, answers: list.length, cost: sum(list, 'cost_usd') });
+      days.push({ day: key, answers: list.filter(isAnswer).length, cost: sum(list, 'cost_usd') });
     }
     const byModel = {};
-    for (const r of ok) { const m = (byModel[r.model] ||= { model: r.model, answers: 0, input: 0, output: 0, cost: 0 }); m.answers++; m.input += r.input_tokens; m.output += r.output_tokens; m.cost += +r.cost_usd; }
+    for (const r of ok) { const m = (byModel[r.model] ||= { model: r.model, answers: 0, input: 0, output: 0, cost: 0 }); if (isAnswer(r)) m.answers++; m.input += r.input_tokens; m.output += r.output_tokens; m.cost += +r.cost_usd; }
     const todayRows = ok.filter(r => r.at >= today);
     return json({
       users: users.length, activeToday: new Set(todayRows.map(r => r.user_id)).size,
-      answersToday: todayRows.length, costToday: sum(todayRows, 'cost_usd'),
-      answers30: ok.length, cost30: sum(ok, 'cost_usd'), failed30: rows.length - ok.length,
-      avgCost: ok.length ? sum(ok, 'cost_usd') / ok.length : 0,
+      answersToday: todayRows.filter(isAnswer).length, costToday: sum(todayRows, 'cost_usd'),
+      answers30: ok.filter(isAnswer).length, cost30: sum(ok, 'cost_usd'), failed30: rows.length - ok.length,
+      avgCost: ok.filter(isAnswer).length ? sum(ok, 'cost_usd') / ok.filter(isAnswer).length : 0,
       days, byModel: Object.values(byModel).sort((a, b) => b.answers - a.answers), settings,
     });
   }
@@ -56,14 +58,20 @@ export const GET = handle(async request => {
     // One learner: day by day and per model, last 30 days.
     const id = new URL(request.url).searchParams.get('id');
     const since = new Date(Date.now() - 30 * DAY).toISOString();
-    const rows = await db(`usage?user_id=eq.${q(id)}&at=gte.${q(since)}&ok=eq.true&select=at,model,input_tokens,output_tokens,cost_usd&order=at.desc&limit=20000`);
+    const rows = await db(`usage?user_id=eq.${q(id)}&at=gte.${q(since)}&ok=eq.true&select=at,model,input_tokens,output_tokens,cost_usd,kind&order=at.desc&limit=20000`);
     const days = {}, models = {};
     for (const r of rows) {
       const d = (days[r.at.slice(0, 10)] ||= { day: r.at.slice(0, 10), answers: 0, input: 0, output: 0, cost: 0 });
       const m = (models[r.model] ||= { model: r.model, answers: 0, input: 0, output: 0, cost: 0 });
-      for (const x of [d, m]) { x.answers++; x.input += r.input_tokens; x.output += r.output_tokens; x.cost += +r.cost_usd; }
+      for (const x of [d, m]) { if ((r.kind || 'answer') === 'answer') x.answers++; x.input += r.input_tokens; x.output += r.output_tokens; x.cost += +r.cost_usd; }
     }
     return json({ days: Object.values(days), models: Object.values(models) });
+  }
+  if (action === 'learner') {
+    // One learner's profile, memories and topics (what the dashboard shows them).
+    const id = new URL(request.url).searchParams.get('id');
+    const { state, log } = await loadLearner(id, { logLimit: 3000 });
+    return json({ state, log });
   }
   if (action === 'invites') return json(await db('invites?select=*&order=created_at.desc'));
   if (action === 'diagrams') {
@@ -118,6 +126,12 @@ export const POST = handle(async request => {
       expires_at: days ? new Date(Date.now() + days * DAY).toISOString() : null,
     } });
     return json(row);
+  }
+  if (action === 'memory_delete') {
+    const [cur] = await db(`learner_state?user_id=eq.${q(b.user)}&select=*`);
+    if (!cur) throw new HttpError(404, 'No learner record.');
+    await saveLearnerState(b.user, cur, { deleted: [String(b.id)] });
+    return json({ ok: true });
   }
   if (action === 'invite_delete') { await db(`invites?code=eq.${q(b.code)}`, { method: 'DELETE' }); return json({ ok: true }); }
 

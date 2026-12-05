@@ -219,6 +219,7 @@ async function users() {
           h('td', { class: 'num' }, h('b', {}, money(u.cost))),
           h('td', { class: 'num' }, u.answers ? money(u.cost / u.answers) : '–'),
           h('td', {}, h('div', { class: 'a-row', style: { margin: 0, flexWrap: 'nowrap' } },
+            h('button', { class: 'btn sm', onclick: run(() => userLearning(u)) }, 'Learning'),
             h('button', { class: 'btn sm', onclick: run(() => userUsage(u)) }, 'Usage'),
             h('button', { class: 'btn sm', onclick: run(async () => {
               const pw = prompt(`New password for ${loginName(u.email)} (at least 8 characters)`);
@@ -248,6 +249,50 @@ async function userUsage(u) {
     d.days.length ? h('table', { class: 'a-table' }, h('tr', {}, ...['Day', 'Answers', 'Input', 'Output', 'Total tokens', 'Cost'].map(t => h('th', {}, t))),
       ...d.days.map(x => h('tr', {}, h('td', {}, x.day), ...row(x)))) : null,
     h('div', { class: 'ask-foot' }, h('div', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: () => dlg.close() }, 'Close'))));
+  dlg.classList.add('wide');
+  dlg.showModal();
+}
+
+// What one learner has learned: profile, topics with level and mistakes, and the AI's notes about them.
+async function userLearning(u) {
+  const { state, log } = await api(`learner&id=${encodeURIComponent(u.id)}`);
+  const dlg = $('#a-dlg');
+  const topics = new Map();
+  const norm = t => String(t || '').trim().toLowerCase();
+  for (const e of log) {
+    if (!e.topic || e.subject === 'Review' || !['lesson', 'answer'].includes(e.kind)) continue;
+    const t = topics.get(norm(e.topic)) || { name: e.topic, subject: e.subject || 'General', lessons: 0, attempts: 0, right: 0, partly: 0, mistakes: [], last: 0 };
+    t.last = Math.max(t.last, e.at);
+    if (e.kind === 'lesson') t.lessons++;
+    else { t.attempts++; if (e.result === 'correct') t.right++; else if (e.result === 'partly') t.partly++; if (e.mistake && !t.mistakes.includes(e.mistake)) t.mistakes.unshift(e.mistake); }
+    topics.set(norm(e.topic), t);
+  }
+  const list = [...topics.values()].sort((a, b) => b.last - a.last);
+  const level = t => { const m = t.attempts ? (t.right + t.partly * 0.5) / t.attempts : 0; return !t.attempts ? 'New' : m >= 0.85 && t.attempts >= 2 ? 'Mastered' : m >= 0.6 ? 'Good' : 'Learning'; };
+  const answers = log.filter(e => e.kind === 'answer'), right = answers.filter(e => e.result === 'correct').length;
+  const mins = Math.round(Object.values(state?.times || {}).reduce((a, b) => a + (+b || 0), 0) / 60);
+  const p = state?.profile || {};
+  const mems = state?.memories || [];
+  const pill = l => h('span', { class: 'pill-status ' + ({ Mastered: 'on', Good: 'on', Learning: 'bad', New: 'off' }[l]) }, l);
+  const render = () => dlg.replaceChildren(h('div', {},
+    h('h3', {}, `${loginName(u.email)} · learning`),
+    h('p', { class: 'hint' }, [p.name && `Learner name: ${p.name}`, p.age && `age ${p.age}`, p.level && `level: ${p.level}`, p.interests && `interests: ${p.interests}`].filter(Boolean).join(' · ') || 'No learner profile yet.'),
+    h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(4, 1fr)' } },
+      tile('Topics', n(list.length)), tile('Answers', n(answers.length), answers.length ? `${Math.round(right / answers.length * 100)}% right` : ''),
+      tile('Time learning', mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} m` : `${mins} min`), tile('Stars', n(state?.stars || 0))),
+    h('h4', {}, 'Topics'),
+    list.length ? h('div', { class: 'a-table-wrap' }, h('table', { class: 'a-table', style: { minWidth: '0' } },
+      h('tr', {}, ...['Topic', 'Subject', 'Level', 'Answers', 'Mistakes', 'Last'].map(t => h('th', {}, t))),
+      ...list.map(t => h('tr', {}, h('td', {}, h('b', {}, t.name)), h('td', {}, t.subject), h('td', {}, pill(level(t))),
+        h('td', { class: 'num' }, t.attempts ? `${t.right}/${t.attempts}` : '–'), h('td', {}, t.mistakes.slice(0, 2).join('; ') || '–'),
+        h('td', {}, new Date(t.last).toLocaleDateString()))))) : h('p', { class: 'hint' }, 'Nothing learned yet.'),
+    h('h4', {}, `What the AI remembers (${mems.length})`),
+    h('p', { class: 'hint' }, 'Notes the AI keeps about this learner to personalise lessons. Remove anything wrong or unwanted; it disappears from all their devices.'),
+    mems.length ? h('ul', { class: 'mem-list' }, ...mems.slice().reverse().map(m => h('li', {}, h('span', {}, m.note),
+      h('button', { class: 'btn sm ghost danger', onclick: run(async () => { await api('memory_delete', { user: u.id, id: m.id }); state.memories = mems.filter(x => x.id !== m.id); mems.splice(mems.indexOf(m), 1); render(); }) }, 'Remove'))))
+      : h('p', { class: 'hint' }, 'No notes yet.'),
+    h('div', { class: 'ask-foot' }, h('div', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: () => dlg.close() }, 'Close'))));
+  render();
   dlg.classList.add('wide');
   dlg.showModal();
 }

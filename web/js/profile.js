@@ -4,7 +4,12 @@
 import { uid } from './util.js';
 
 const PKEY = 'inkwell.profile', MKEY = 'inkwell.memories';
-const MAX_MEMORIES = 40;
+const MAX_MEMORIES = 60, DKEY = 'inkwell.memories.deleted';
+// Tells the sync code (hosted beta) that the learner's data changed.
+export const changed = (what, detail) => { try { window.dispatchEvent(new CustomEvent('inkwell:learner', { detail: { what, ...detail } })); } catch { /* not in a browser */ } };
+// A short summary of the learning record (topics, mistakes, what works), refreshed by the app.
+let record = '';
+export const setRecordDigest = text => { record = text || ''; };
 
 export const LEVELS = [
   ['kids', 'Young learner (age 5–9)'],
@@ -52,7 +57,11 @@ export const profile = {
   get() {
     try { return JSON.parse(localStorage.getItem(PKEY) || 'null'); } catch { return null; }
   },
-  set(p) { localStorage.setItem(PKEY, JSON.stringify(p)); },
+  set(p, { silent = false } = {}) {
+    if (!silent) p = { ...p, updatedAt: Date.now() };
+    localStorage.setItem(PKEY, JSON.stringify(p));
+    if (!silent) changed('profile');
+  },
   // Feedback nudges the level up or down within -2..+2 and remembers why.
   feedback(kind, topic) {
     const p = this.get() || {};
@@ -68,7 +77,16 @@ export const memories = {
   list() {
     try { return JSON.parse(localStorage.getItem(MKEY) || '[]'); } catch { return []; }
   },
-  save(list) { localStorage.setItem(MKEY, JSON.stringify(list.slice(-MAX_MEMORIES))); },
+  save(list, { silent = false } = {}) { localStorage.setItem(MKEY, JSON.stringify(list.slice(-MAX_MEMORIES))); if (!silent) changed('memories'); },
+  deleted() { try { return JSON.parse(localStorage.getItem(DKEY) || '[]'); } catch { return []; } },
+  markDeleted(ids) { localStorage.setItem(DKEY, JSON.stringify([...new Set([...this.deleted(), ...ids])].slice(-400))); },
+  // Replace many notes with a merged set (used when the AI tidies up its notes).
+  replace(oldIds, notes, source = 'merged') {
+    const drop = new Set(oldIds);
+    this.markDeleted(oldIds);
+    const keep = this.list().filter(m => !drop.has(m.id));
+    this.save([...keep, ...notes.map(note => ({ id: uid(), note: String(note).slice(0, 200), source, at: Date.now() }))]);
+  },
   add(note, source = 'ai') {
     note = String(note || '').trim().slice(0, 200);
     if (!note) return;
@@ -78,8 +96,8 @@ export const memories = {
     list.push({ id: uid(), note, source, at: Date.now() });
     this.save(list);
   },
-  remove(id) { this.save(this.list().filter(m => m.id !== id)); },
-  clear() { localStorage.removeItem(MKEY); },
+  remove(id) { this.markDeleted([id]); this.save(this.list().filter(m => m.id !== id)); },
+  clear() { this.markDeleted(this.list().map(m => m.id)); localStorage.removeItem(MKEY); changed('memories'); },
 };
 
 // The learner section appended to the system prompt.
@@ -99,6 +117,7 @@ export function learnerContext() {
     lines.push('- What you remember about this learner from earlier sessions (background only; never let it change the topic):');
     for (const m of mem) lines.push(`  * ${m.note}`);
   }
+  if (record) lines.push('', record);
   const safe = p?.childSafe ?? true;
   if (safe || (p?.age && p.age < 13)) {
     lines.push('', 'SAFETY (child-safe mode): keep everything age-appropriate and kind. Never ask for or repeat personal details (full name, address, school, phone, photos). If the learner writes about something unsafe, upsetting or not suitable for children, respond gently, suggest talking to a parent or teacher, and steer back to learning. If they go off-topic, answer briefly and kindly, then bring them back to the lesson.');

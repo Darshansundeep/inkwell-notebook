@@ -1,13 +1,14 @@
 import { $, $$, h, uid, toast, settings, debounce, fmtDate, showLogin } from './util.js';
-import { providerStore, testProvider, testConnection, PRESETS } from './providers.js';
+import { providerStore, testProvider, testConnection, PRESETS, streamText, PartParser } from './providers.js';
 import { account } from './account.js';
 import { APP_VERSION } from './version.js';
-import { profile, memories, LEVELS, STYLES, levelForAge } from './profile.js';
+import { profile, memories, LEVELS, STYLES, levelForAge, setRecordDigest } from './profile.js';
+import { sync } from './sync.js';
 import { store } from './store.js';
 import { Editor } from './editor.js';
 import { MagicWriter } from './ai.js';
 import { loadHand } from './handwriting.js';
-import { learnlog, summary, fmtDuration, dayKey } from './learnlog.js';
+import { learnlog, summary, fmtDuration, dayKey, learnerDigest } from './learnlog.js';
 import { findDiagram } from './realdiagram.js';
 import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds, inkLines } from './ink.js';
 
@@ -1428,6 +1429,7 @@ $('#mem-clear').onclick = () => {
 let fbTimer = null, fbTopic = '';
 app.offerFeedback = topic => {
   fbTopic = topic;
+  setTimeout(tidyMemories, 2000);
   $('#feedback').classList.remove('hidden');
   clearTimeout(fbTimer);
   fbTimer = setTimeout(() => $('#feedback').classList.add('hidden'), 20000);
@@ -1438,8 +1440,33 @@ $('#feedback').addEventListener('click', e => {
   $('#feedback').classList.add('hidden');
   if (kind === 'close') return;
   profile.feedback(kind, fbTopic);
+  learnlog.add({ kind: 'feedback', rating: kind, topic: String(fbTopic || '').slice(0, 80), kinds: app.lesson()?.kinds || [] });
   toast(kind === 'right' ? "Great, I'll keep this level." : kind === 'easy' ? "Got it, I'll go a bit deeper next time." : "Got it, I'll explain more simply next time.");
 });
+
+// ---------------------------------------------------------------- the AI's knowledge of the learner
+
+// The learning record summary that goes into every answer, kept fresh as the learner works.
+const refreshDigest = debounce(() => learnerDigest().then(setRecordDigest).catch(() => {}), 1500);
+window.addEventListener('inkwell:learner', e => { if (['log', 'synced'].includes(e.detail?.what)) refreshDigest(); });
+
+// When the AI's notes about the learner pile up, it merges them into a few lasting ones instead of
+// forgetting the oldest. Runs quietly after an answer; counts as a helper request, not an answer.
+let tidying = false;
+async function tidyMemories() {
+  const list = memories.list(), p = currentProvider();
+  if (list.length <= 30 || tidying || writer.busy || !p) return;
+  tidying = true;
+  try {
+    const system = 'You keep a tutor\'s private notes about ONE learner. Merge the notes you are given into at most 12 short, lasting, useful notes (max 20 words each): interests, what they find hard or easy, how they like to learn, their level in each subject, what motivates them. Combine duplicates, prefer the newest when notes disagree, and drop one-off details. Never include personal details such as full name, address, school or phone. Reply ONLY with JSON lines like {"type":"memory","note":"..."}.';
+    const found = [], parser = new PartParser(x => found.push(x));
+    for await (const d of streamText(p, { question: list.map(m => `- ${m.note}`).join('\n'), history: [], system, kind: 'helper' })) parser.push(d);
+    parser.end();
+    const notes = found.filter(x => /memory/i.test(x.type || '') && x.note).map(x => String(x.note).trim()).filter(Boolean).slice(0, 12);
+    if (notes.length >= 3) memories.replace(list.map(m => m.id), notes);
+  } catch (e) { console.warn('memory tidy-up skipped', e); }
+  finally { tidying = false; }
+}
 
 // ---------------------------------------------------------------- sign in (hosted beta)
 
@@ -1469,7 +1496,10 @@ $('#auth-form').onsubmit = async e => {
     else await account.login(email, password);
     $('#auth').classList.add('hidden');
     $('#au-pass').value = '';
-    account.me().then(m => showAdminLinks(m?.role === 'admin'));
+    const me = await account.me();
+    showAdminLinks(me?.role === 'admin');
+    await Promise.race([sync.start(me?.id), new Promise(r => setTimeout(r, 6000))]);
+    refreshDigest();
     (afterAuth || startApp)();
   } catch (err) { $('#au-msg').textContent = err.message; }
   $('#au-go').disabled = false;
@@ -1509,6 +1539,9 @@ function showAdminLinks(isAdmin) {
     const me = account.signedIn ? await account.me() : null;
     if (!me) return showAuth();
     showAdminLinks(me.role === 'admin');
+    // Bring this learner's profile, memories and record to this device (don't wait long if offline).
+    await Promise.race([sync.start(me.id), new Promise(r => setTimeout(r, 6000))]);
   }
+  refreshDigest();
   startApp();
 })();

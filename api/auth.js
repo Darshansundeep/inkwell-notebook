@@ -15,7 +15,7 @@ export const GET = handle(async request => {
   if (action === 'me') {
     const { profile } = await currentUser(request);
     const [quota, used] = await Promise.all([quotaFor(profile), usedToday(profile.id)]);
-    return json({ email: profile.email, role: profile.role, quota, used });
+    return json({ id: profile.id, email: profile.email, role: profile.role, quota, used });
   }
   throw new HttpError(404, 'Unknown action.');
 });

@@ -2,6 +2,7 @@
 // and time spent. Stored on this device only.
 import { store } from './store.js';
 import { uid } from './util.js';
+import { changed } from './profile.js';
 
 const TKEY = 'inkwell.time';   // { 'YYYY-MM-DD': seconds }
 const SKEY = 'inkwell.stars';
@@ -12,7 +13,9 @@ const norm = t => String(t || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' 
 export const learnlog = {
   // kind: 'lesson' | 'answer' | 'handwriting'
   add(entry) {
-    return store.addLog({ id: uid(), at: Date.now(), ...entry }).catch(e => console.warn('log failed', e));
+    const e = { id: uid(), at: Date.now(), ...entry };
+    changed('log', { entry: e });
+    return store.addLog(e).catch(err => console.warn('log failed', err));
   },
   list: () => store.listLog().then(l => l.sort((a, b) => a.at - b.at)).catch(() => []),
 
@@ -21,11 +24,12 @@ export const learnlog = {
     const k = dayKey();
     t[k] = (t[k] || 0) + seconds;
     localStorage.setItem(TKEY, JSON.stringify(t));
+    changed('time');
   },
   times() { try { return JSON.parse(localStorage.getItem(TKEY) || '{}'); } catch { return {}; } },
 
   stars() { return +localStorage.getItem(SKEY) || 0; },
-  addStar() { const n = this.stars() + 1; localStorage.setItem(SKEY, String(n)); return n; },
+  addStar() { const n = this.stars() + 1; localStorage.setItem(SKEY, String(n)); changed('stars'); return n; },
 };
 
 // Turns the raw log into what the dashboard shows.
@@ -91,4 +95,38 @@ export function fmtDuration(secs) {
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60), r = m % 60;
   return r ? `${h} h ${r} min` : `${h} h`;
+}
+
+// What the AI is told about the learner's record: strengths, struggles with their mistakes, topics to
+// revisit, which kinds of explanation led to right answers, and recent "too easy / too hard" taps.
+const KIND_NAME = { real: 'real textbook diagrams', sketch: 'labelled drawings', flowchart: 'flowcharts', mindmap: 'mind maps', timeline: 'timelines', table: 'tables', fraction: 'fraction pictures', numberline: 'number lines', groups: 'grouped dots', grid: 'grids', bars: 'bar pictures' };
+export async function learnerDigest() {
+  const d = await summary();
+  const log = await learnlog.list();
+  const all = Object.values(d.subjects).flat();
+  if (!all.length) return '';
+  const names = arr => arr.slice(0, 6).map(t => t.name).join(', ');
+  const lines = [];
+  const mastered = all.filter(t => t.level === 'Mastered'), good = all.filter(t => t.level === 'Good');
+  const weak = all.filter(t => t.level === 'Learning' && t.attempts >= 1);
+  if (mastered.length) lines.push(`- Mastered: ${names(mastered)}. Build on these; don't re-teach the basics.`);
+  if (good.length) lines.push(`- Doing well: ${names(good)}.`);
+  if (weak.length) lines.push(`- Finds hard: ${weak.slice(0, 5).map(t => t.name + (t.mistakes.length ? ` (mistakes: ${t.mistakes.slice(0, 2).join('; ')})` : '')).join(', ')}. Go slower here, in smaller steps.`);
+  const stale = all.filter(t => t.attempts && t.level !== 'Mastered' && Date.now() - t.last > 7 * 864e5).slice(0, 3);
+  if (stale.length) lines.push(`- Not practised for over a week: ${names(stale)}. A quick recap question fits when it connects to the lesson.`);
+  const by = {};
+  for (const e of log) if (e.kind === 'answer' && Array.isArray(e.kinds)) for (const k of new Set(e.kinds)) {
+    const b = (by[k] ||= { n: 0, ok: 0 }); b.n++; b.ok += e.result === 'correct' ? 1 : e.result === 'partly' ? 0.5 : 0;
+  }
+  const ranked = Object.entries(by).filter(([, b]) => b.n >= 3).map(([k, b]) => ({ k, r: b.ok / b.n, b })).sort((a, b) => b.r - a.r);
+  if (ranked.length >= 2) {
+    const fmt = x => `${KIND_NAME[x.k] || x.k} (${Math.round(x.b.ok)} of ${x.b.n} right)`;
+    const worst = ranked.at(-1);
+    lines.push(`- Explanations that led to right answers most: ${ranked.slice(0, 2).map(fmt).join(', ')}${worst.r < 0.6 ? `; least: ${fmt(worst)}` : ''}. Prefer what works when the topic allows.`);
+  }
+  const fb = log.filter(e => e.kind === 'feedback').slice(-6);
+  const count = r => fb.filter(e => e.rating === r).length;
+  if (count('easy') >= 3) lines.push('- Recent feedback: often "too easy". Pitch explanations and questions a little higher.');
+  else if (count('hard') >= 3) lines.push('- Recent feedback: often "too hard". Use simpler words, smaller steps and more pictures.');
+  return lines.length ? 'LEARNING RECORD (from their answers so far; use it to choose what to revise, how deep to go and how to explain):\n' + lines.join('\n') : '';
 }

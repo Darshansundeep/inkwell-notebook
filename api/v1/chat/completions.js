@@ -7,8 +7,12 @@ export const config = { maxDuration: 300 };
 
 export const POST = handle(async request => {
   const { profile } = await currentUser(request);
-  const [quota, used] = await Promise.all([quotaFor(profile), usedToday(profile.id)]);
-  if (used >= quota) throw new HttpError(429, `You've used all ${quota} answer${quota === 1 ? '' : 's'} for today. Come back tomorrow for more!`);
+  // Answers use up the daily allowance. Helper requests (a backup diagram, tidying memories) are
+  // metered but don't, within their own cap, so a learner never loses answers to background work.
+  const kind = request.headers.get('x-inkwell-kind') === 'helper' ? 'helper' : 'answer';
+  const [quota, used] = await Promise.all([quotaFor(profile), usedToday(profile.id, kind)]);
+  if (kind === 'answer' && used >= quota) throw new HttpError(429, `You've used all ${quota} answer${quota === 1 ? '' : 's'} for today. Come back tomorrow for more!`);
+  if (kind === 'helper' && used >= quota * 3 + 10) throw new HttpError(429, 'Too many requests today. Please try again tomorrow.');
 
   const body = await readJSON(request);
   if (!Array.isArray(body.messages) || !body.messages.length) throw new HttpError(400, 'No messages.');
@@ -24,12 +28,12 @@ export const POST = handle(async request => {
   for (const p of candidates) {
     try {
       const upstream = await callProvider(p, body);
-      if (upstream.ok) return streamBack(p, upstream, profile);
+      if (upstream.ok) return streamBack(p, upstream, profile, kind);
       lastError = `${p.name}: ${upstream.status} ${(await upstream.text()).slice(0, 200)}`;
     } catch (e) { lastError = `${p.name}: ${e.message}`; }
     console.warn('provider failed', lastError);
   }
-  await db('usage', { method: 'POST', body: { user_id: profile.id, model: 'none', ok: false } });
+  await db('usage', { method: 'POST', body: { user_id: profile.id, model: 'none', ok: false, kind } });
   throw new HttpError(502, 'The AI model is not answering right now. Please try again in a minute.');
 });
 
@@ -81,7 +85,7 @@ async function callProvider(p, body) {
 
 // ---------------------------------------------------------------- stream back + metering
 
-function streamBack(p, upstream, profile) {
+function streamBack(p, upstream, profile, kind = 'answer') {
   const enc = new TextEncoder(), dec = new TextDecoder();
   const usage = { input: 0, output: 0 };
   const send = (controller, obj) => controller.enqueue(enc.encode(`data: ${typeof obj === 'string' ? obj : JSON.stringify(obj)}\n\n`));
@@ -125,7 +129,7 @@ function streamBack(p, upstream, profile) {
       // Record usage before the function finishes.
       const cost = (usage.input * (+p.price_in || 0) + usage.output * (+p.price_out || 0)) / 1e6;
       try {
-        await db('usage', { method: 'POST', body: { user_id: profile.id, provider_id: p.id, model: p.model, input_tokens: usage.input, output_tokens: usage.output, cost_usd: cost, ok } });
+        await db('usage', { method: 'POST', body: { user_id: profile.id, provider_id: p.id, model: p.model, input_tokens: usage.input, output_tokens: usage.output, cost_usd: cost, ok, kind } });
       } catch (e) { console.error('usage write failed', e.message); }
       controller.close();
     },
