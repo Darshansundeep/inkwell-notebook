@@ -1879,10 +1879,8 @@ async function startApp() {
   if (!profile.get()) setTimeout(() => openProfile(true), 400);
   let nbs = await store.listNotebooks();
   if (!nbs.length) { await createNotebook('My notebook', 'lined'); nbs = await store.listNotebooks(); }
-  const last = localStorage.getItem('inkwell.last');
-  if (last && nbs.some(n => n.id === last)) openNotebook(last);
-  else if (nbs.length === 1) openNotebook(nbs[0].id);
-  else showLibrary();
+  // Every launch (and refresh) starts on the home page; its "Continue" card goes back to the last lesson.
+  showLibrary();
 }
 
 // Admin accounts get a way into the admin panel from the app.
