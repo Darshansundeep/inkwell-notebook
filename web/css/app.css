@@ -817,3 +817,4 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
 .report-kinds { display: grid; gap: 8px; margin: 6px 0 12px; }
 .report-kinds label { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid rgba(28, 24, 16, .1); border-radius: 12px; cursor: pointer; font-size: 15.5px; }
 .report-kinds label.hidden { display: none; }
+.ai-pill #ai-status-text { max-width: min(62vw, 420px); overflow: hidden; text-overflow: ellipsis; }

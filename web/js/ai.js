@@ -165,7 +165,17 @@ export class MagicWriter {
     if (given) { if (!resume) s.raw = given.map(x => JSON.stringify(x)).join('\n'); } // given parts are written as they are, never sent to the model
     else try {
       if (!provider) throw new Error('Add an AI model first: tap the gear icon, then "Add model".');
-      const parser = new PartParser(part => parts.push(part));
+      // While the answer arrives: show what is being prepared, and start looking for a textbook picture
+      // as soon as one is asked for, so the search overlaps the rest of the answer.
+      let title = '';
+      const parser = new PartParser(part => {
+        parts.push(part);
+        const t = String(part.type || '').toLowerCase();
+        if (!title && /^(heading|title|section)$/.test(t)) title = String(part.text || part.title || '').slice(0, 48);
+        if ((t === 'diagram' || (part.kind && !part.type)) && /^(real|textbook|photo)$/i.test(String(part.kind || '')))
+          part._find = this.app.realDiagram(String(part.search || part.topic || part.query || question || ''), (part.labels || []).map(String).slice(0, 8)).catch(() => null);
+        if (!interrupt && !resume && this.session === s) this.app.aiStatus(title ? `Preparing: ${title}${parts.length > 2 ? ` · ${parts.length} parts` : ''}` : 'Thinking');
+      });
       // A model that stops responding must not leave "Thinking" on screen forever.
       let heard = false;
       const watchdog = () => { clearTimeout(s.watchdog); s.watchdog = setTimeout(() => { s.timedOut = true; s.ctrl.abort(); }, heard ? 45000 : 60000); };
@@ -197,7 +207,7 @@ export class MagicWriter {
     if (reals.length) {
       this.app.aiStatus('Finding a diagram');
       await Promise.all(reals.map(async p => {
-        const find = this.app.realDiagram(String(p.search || p.topic || p.query || s.question || ''), (p.labels || []).map(String).slice(0, 8)).catch(() => null);
+        const find = p._find || this.app.realDiagram(String(p.search || p.topic || p.query || s.question || ''), (p.labels || []).map(String).slice(0, 8)).catch(() => null);
         p._real = await Promise.race([find, new Promise(r => setTimeout(() => r(null), 7000))]);   // a late result is kept for next time
         if (!p._real) { p.kind = 'none'; return; }
         (s.realUsed ||= []).push({ search: String(p.search || p.topic || ''), source: p._real.source?.title || '' });
