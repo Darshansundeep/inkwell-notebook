@@ -109,11 +109,14 @@ try {
   // ---- drawing: lesson starts from a request; careful vs scribble scores
   await p.evaluate(() => { const s = JSON.parse(localStorage.getItem('inkwell.settings') || '{}'); s.speed = 'instant'; localStorage.setItem('inkwell.settings', JSON.stringify(s)); });
   await p.reload(); await p.waitForTimeout(2500); await continueLesson(p);
-  calls.length = 0;
-  await ask(p, 'e2e-draw a cat');
-  await p.waitForTimeout(1500);
-  if (process.env.E2E_DEBUG) console.log('  debug: calls', calls.join(', '), '| draw bar', await p.isVisible('#draw-bar'), '| errors', p.errors.join(' | '), '| raw', await p.evaluate(() => window.__t.app.conversation?.().at(-1)?.a?.slice(0, 160)));
-  check('"draw a cat" starts a drawing lesson', await p.isVisible('#draw-bar') && /step 1/i.test(await p.innerText('#db-step')));
+  // Real sequence: a lesson is left unfinished, then the learner opens Learn to draw. The drawing must go
+  // into its own "My drawings" notebook (a new page), never into the lesson notebook.
+  const lessonNb = await p.evaluate(() => ({ id: window.__t.app.nb.id, pages: window.__t.app.nb.pageIds.length }));
+  await p.click('#more'); await p.click('#more-menu [data-act=draw]'); await p.waitForTimeout(500);
+  await p.click('#draw-grid .draw-tile >> nth=0'); await p.click('#draw-go'); await p.waitForTimeout(1500);
+  const where = await p.evaluate(async id => { const st = window.__t.store, nb = window.__t.app.nb, lesson = await st.getNotebook(id); return { title: nb.title, same: nb.id === id, lessonPages: lesson.pageIds.length }; }, lessonNb.id);
+  check('Learn to draw opens "My drawings", not the lesson notebook', !where.same && where.title === 'My drawings' && where.lessonPages === lessonNb.pages, JSON.stringify(where));
+  check('the drawing lesson starts at step 1', await p.isVisible('#draw-bar') && /step 1/i.test(await p.innerText('#db-step')));
   const trace = async random => p.evaluate(async random => {
     const { sample } = await import('/js/drawlib.js'); const { makeStroke } = await import('/js/ink.js');
     const L = window.__t.draw.L, k = L.box.size / 200, o = L.box.me, pts = [];
@@ -155,6 +158,10 @@ try {
   const home = await ea.p.isVisible('#library');
   await continueLesson(ea.p);
   check('refresh opens the home page; Continue returns to the notebook', home && await ea.p.isVisible('#editor'));
+  await ea.p.reload(); await ea.p.waitForTimeout(2500);
+  const card = await ea.p.innerText('.home-card.primary').catch(() => '');
+  check('the home page sums up the unfinished lesson', /Covered so far:.*Layers of the Earth/s.test(card), card.replace(/\s+/g, ' ').slice(0, 160));
+  await continueLesson(ea.p);
   await ea.ctx.close();
   // ---- admin fits the screen on iPad and phone (no sideways scrolling, pop-ups inside the screen)
   if (process.env.E2E_ADMIN_USER) for (const [w, hgt] of [[1180, 820], [820, 1180], [390, 844]]) {

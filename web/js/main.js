@@ -1684,6 +1684,20 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closePops();
 
 // ---------------------------------------------------------------- library home
 
+// What a notebook's lesson has covered so far, from its saved conversation (no AI needed): the questions
+// asked, the headings of the answers, and a "Your turn" question still waiting for an answer.
+function lessonSummary(nb) {
+  const turns = (nb?.chat || []).filter(t => t && (t.q || t.a));
+  const asked = turns.map(t => String(t.q || '').replace(/\s+/g, ' ').trim()).filter(q => q && q.length < 160 && !/^[\[{]/.test(q));
+  const covered = [];
+  for (const t of turns) for (const line of String(t.a || '').split('\n')) {
+    try { const x = JSON.parse(line.trim().replace(/,$/, '')); if (/^(heading|section|title)$/i.test(x.type || '') && x.text) covered.push(String(x.text)); } catch { /* not a part line */ }
+  }
+  const L = nb?.lesson || {};
+  return { asked: [...new Set(asked)].slice(-3), covered: [...new Set(covered)].slice(-4), waiting: L.awaiting && L.check ? String(L.check) : '', topic: L.topic || '' };
+}
+const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+
 async function renderHome() {
   const box = $('#lib-home');
   const p = profile.get() || {};
@@ -1691,13 +1705,20 @@ async function renderHome() {
   const hello = `${hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening'}${p.name ? ', ' + p.name : ''}`;
   const [d, nbs] = await Promise.all([summary(), store.listNotebooks()]);
   const goal = goalState(), target = +settings.get('dailyGoal') || 5;
-  const last = nbs.find(n => n.id === localStorage.getItem('inkwell.last')) || nbs.sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+  const lessons = nbs.filter(n => n.kind !== 'drawings');   // "Continue" is for lessons; drawings have their own card
+  const last = lessons.find(n => n.id === localStorage.getItem('inkwell.last')) || lessons.sort((a, b) => (b.syncAt || b.updated || 0) - (a.syncAt || a.updated || 0))[0];
   const all = Object.values(d.subjects).flat().filter(t => !/^Drawing:/.test(t.name));
   const review = all.filter(t => t.attempts && t.level !== 'Mastered').sort((a, b) => (a.mastery - b.mastery) || (a.last - b.last))[0];
   const sub = d.streak > 1 ? `${d.streak} days in a row. Keep it going!` : d.answers ? 'Pick up where you left off, or start something new.' : 'Write any question in a notebook and tap Teach me.';
   const cards = [];
-  if (last) cards.push(h('button', { class: 'home-card primary', onclick: () => openNotebook(last.id) },
-    h('small', {}, 'Continue'), h('b', {}, last.title), h('span', {}, last.lesson?.topic ? `Last lesson: ${last.lesson.topic}` : `${last.pageIds.length} page${last.pageIds.length === 1 ? '' : 's'}`)));
+  if (last) {
+    const sm = lessonSummary(last);
+    cards.push(h('button', { class: 'home-card primary wide', onclick: () => openNotebook(last.id) },
+      h('small', {}, sm.waiting ? 'Continue your lesson' : 'Continue'), h('b', {}, sm.topic || last.title),
+      h('span', {}, `${last.title} · ${last.pageIds.length} page${last.pageIds.length === 1 ? '' : 's'} · ${ago(last.syncAt || last.updated || Date.now())}`),
+      sm.covered.length ? h('span', { class: 'home-sum' }, `Covered so far: ${sm.covered.join(' · ')}`) : sm.asked.length ? h('span', { class: 'home-sum' }, `You asked: ${sm.asked.map(q => `"${q}"`).join(', ')}`) : null,
+      sm.waiting ? h('span', { class: 'home-sum wait' }, `Waiting for your answer: "${sm.waiting}"`) : null));
+  }
   cards.push(h('div', { class: 'home-card' }, h('small', {}, "Today's goal"), h('b', {}, `${Math.min(goal.count, target)} of ${target}`),
     h('div', { class: 'home-meter' }, h('i', { style: { width: `${Math.min(100, (goal.count / target) * 100)}%` } })), h('span', {}, goal.count >= target ? 'Goal reached. Brilliant!' : 'questions answered today')));
   if (review && last) cards.push(h('button', { class: 'home-card', onclick: async () => { await openNotebook(last.id); runAsk({ question: `Give me one practice question on ${review.name}`, quiet: true, anchorY: editor.contentBottom() }); } },
@@ -1724,6 +1745,14 @@ app.drawMode = on => {
   $('#draw-bar').classList.toggle('hidden', !on);
   updateHintBtn(); updatePageHint();
 };
+// Drawing lessons go into their own "My drawings" notebook, each on a new page at the end, never into a
+// lesson notebook.
+async function drawingNotebook() {
+  let nb = (await store.listNotebooks()).find(n => n.kind === 'drawings');
+  if (!nb) { nb = await createNotebook('My drawings', 'blank'); nb.kind = 'drawings'; await store.putNotebook(nb); }
+  if (app.nb?.id !== nb.id || $('#editor').classList.contains('hidden')) await openNotebook(nb.id);
+  await goToPage(app.nb.pageIds.length - 1);   // the new drawing goes after the last one
+}
 async function ensureNotebook() {
   if (app.nb && !$('#editor').classList.contains('hidden')) return;
   const nbs = await store.listNotebooks();
@@ -1750,12 +1779,12 @@ function openDrawPicker(message) {
     for (const d of list) {
       const sj = subjectFromSpec(d.name, d.steps).subject;
       if (!sj || SUBJECTS.some(x => x.name.toLowerCase() === sj.name.toLowerCase())) continue;
-      $('#draw-grid').append(h('button', { type: 'button', class: 'draw-tile shared', onclick: () => { dlg.close(); ensureNotebook().then(() => draw.start(sj, level)); } },
+      $('#draw-grid').append(h('button', { type: 'button', class: 'draw-tile shared', onclick: () => { dlg.close(); drawingNotebook().then(() => draw.start(sj, level)); } },
         h('span', { class: 'draw-thumb', html: thumbSVG(sj) }), h('b', {}, sj.name), h('small', {}, 'Popular')));
     }
   })();
   $('#draw-cancel').onclick = () => dlg.close();
-  $('#draw-form').onsubmit = async e => { e.preventDefault(); if (!pick) return; dlg.close(); await ensureNotebook(); draw.start(pick, level); };
+  $('#draw-form').onsubmit = async e => { e.preventDefault(); if (!pick) return; dlg.close(); await drawingNotebook(); draw.start(pick, level); };
   dlg.showModal();
 }
 app.openDrawPicker = openDrawPicker;
@@ -1763,7 +1792,7 @@ $('#draw-btn').onclick = () => openDrawPicker();
 // The AI was asked to teach a drawing.
 app.startDrawing = async subject => {
   const sj = findSubject(subject);
-  if (sj) { await ensureNotebook(); draw.start(sj.id, 'trace'); }
+  if (sj) { await drawingNotebook(); draw.start(sj.id, 'trace'); }
   else if (subject) drawAnything(subject);
   else openDrawPicker();
 };
@@ -1802,7 +1831,7 @@ async function drawAnything(name, level = 'trace', { dlg = null } = {}) {
     }
     if (ctrl.signal.aborted) return;
     busy(false); dlg?.close();
-    await ensureNotebook();
+    await drawingNotebook();
     draw.start(subject, level);
   } catch (e) { busy(false); app.aiStatus(null); if (!ctrl.signal.aborted) toast(`Couldn't make that drawing: ${e.message}`); }
   finally { designing = false; app.aiStatus(null); }

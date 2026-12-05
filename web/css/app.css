@@ -831,3 +831,9 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
 .draw-busy .dots i:nth-child(2) { animation-delay: .15s; } .draw-busy .dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes drawdot { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { .draw-busy .dots i { animation: none; opacity: .7; } }
+
+/* home: the Continue card shows what the unfinished lesson covered */
+.home-card.wide { grid-column: span 2; }
+.home-card .home-sum { display: block; margin-top: 6px; font-size: 14px; line-height: 1.4; opacity: .9; }
+.home-card .home-sum.wait { font-weight: 600; }
+@media (max-width: 600px) { .home-card.wide { grid-column: auto; } }
