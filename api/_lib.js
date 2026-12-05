@@ -121,6 +121,18 @@ export const usedToday = (userId, kind = 'answer') => dbCount(`usage?user_id=eq.
 // ---------------------------------------------------------------- key encryption (AES-256-GCM)
 
 const keyBytes = () => crypto.createHash('sha256').update(env('ENCRYPTION_KEY')).digest();
+
+// A short-lived pass handed out with every real answer: the background jobs that follow it (a backup
+// drawing, tidying notes, a diagram check) show it, so they can't be faked to get free answers.
+const PASS_MS = 10 * 60 * 1000;
+const passSig = (userId, exp) => crypto.createHmac('sha256', keyBytes()).update(`pass|${userId}|${exp}`).digest('base64url').slice(0, 32);
+export function mintPass(userId) { const exp = Date.now() + PASS_MS; return `${exp}.${passSig(userId, exp)}`; }
+export function validPass(token, userId) {
+  const [exp, sig] = String(token || '').split('.');
+  if (!exp || !sig || +exp < Date.now() || +exp > Date.now() + PASS_MS) return false;
+  const want = passSig(userId, +exp);
+  return sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want));
+}
 export function encrypt(text) {
   if (!text) return null;
   const iv = crypto.randomBytes(12);

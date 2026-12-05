@@ -158,10 +158,12 @@ function parseExtra(p) {
   try { return JSON.parse(p.extra); } catch { return {}; }
 }
 
+let inkwellPass = ''; // from the last real answer (hosted beta); background jobs show it
 async function* streamOpenAI(p, req, signal) {
   const res = await fetch(p.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
     method: 'POST', signal,
-    headers: { 'content-type': 'application/json', ...(p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {}), ...(req.kind && p.id === 'inkwell' ? { 'x-inkwell-kind': req.kind } : {}) },
+    headers: { 'content-type': 'application/json', ...(p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {}),
+      ...(req.kind && p.id === 'inkwell' ? { 'x-inkwell-kind': req.kind, ...(inkwellPass ? { 'x-inkwell-pass': inkwellPass } : {}) } : {}) },
     body: JSON.stringify({
       model: p.model, stream: true,
       messages: [{ role: 'system', content: req.system || SYSTEM_PROMPT }, ...buildMessages(req, false)],
@@ -171,6 +173,7 @@ async function* streamOpenAI(p, req, signal) {
     }),
   });
   if (!res.ok) throw await httpError(res);
+  if (p.id === 'inkwell' && res.headers.get('x-inkwell-pass')) inkwellPass = res.headers.get('x-inkwell-pass');
   for await (const data of sseData(res)) {
     if (!data || data === '[DONE]') continue;
     let j; try { j = JSON.parse(data); } catch { continue; }

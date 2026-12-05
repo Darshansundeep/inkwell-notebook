@@ -31,8 +31,8 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 ## D. Models and reliability
 - [x] D1 Several models with smart routing: limits, weights, roles, rest after rate limits, switch if slow to start
 - [x] D2 Model health in Admin → Models
-- [ ] D3 Server-issued pass for background requests (closes the quota trick)
-- [ ] D4 An answer stopped before anything was written doesn't count
+- [x] D3 Server-issued pass for background requests (closes the quota trick)
+- [x] D4 An answer stopped before anything was written doesn't count
 
 ## E. Quality and trust
 - [ ] E1 "Something's wrong" button with an automatic re-check, and an admin Reports list

@@ -1,7 +1,7 @@
 // POST /api/v1/chat/completions — the app's only AI endpoint in hosted mode.
 // OpenAI-compatible in and out, so the app talks to it like any model server. The caller is a signed-in
 // learner; the real model, key and limits come from the admin panel.
-import { handle, json, currentUser, quotaFor, usedToday, db, decrypt, readJSON, HttpError, q } from '../../_lib.js';
+import { handle, json, currentUser, quotaFor, usedToday, db, decrypt, readJSON, HttpError, q, mintPass, validPass } from '../../_lib.js';
 
 export const config = { maxDuration: 300 };
 
@@ -10,7 +10,9 @@ export const POST = handle(async request => {
   // Answers use up the daily allowance. Helper requests (a backup diagram, tidying memories) are
   // metered but don't, within their own cap, so a learner never loses answers to background work.
   const asked = request.headers.get('x-inkwell-kind');
-  const kind = asked === 'helper' || asked === 'check' ? asked : 'answer';
+  // Background jobs need the pass from a recent real answer (admins excepted); otherwise they count as answers.
+  const passOk = profile.role === 'admin' || validPass(request.headers.get('x-inkwell-pass'), profile.id);
+  const kind = (asked === 'helper' || asked === 'check') && passOk ? asked : 'answer';
   const [quota, used] = await Promise.all([quotaFor(profile), usedToday(profile.id, kind)]);
   if (kind === 'answer' && used >= quota) throw new HttpError(429, `You've used all ${quota} answer${quota === 1 ? '' : 's'} for today. Come back tomorrow for more!`);
   if (kind !== 'answer' && used >= quota + 5) throw new HttpError(429, 'Too many requests today. Please try again tomorrow.');
@@ -147,13 +149,16 @@ async function callProvider(p, body, signal) {
 function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () => {}, firstMs = null } = {}) {
   const enc = new TextEncoder(), dec = new TextDecoder();
   const usage = { input: 0, output: 0 };
-  const send = (controller, obj) => controller.enqueue(enc.encode(`data: ${typeof obj === 'string' ? obj : JSON.stringify(obj)}\n\n`));
+  let gone = false;   // the learner stopped (closed the connection)
+  const send = (controller, obj) => { if (gone) return; try { controller.enqueue(enc.encode(`data: ${typeof obj === 'string' ? obj : JSON.stringify(obj)}\n\n`)); } catch { gone = true; } };
 
   const stream = new ReadableStream({
+    cancel() { gone = true; },
     async start(controller) {
       let buf = '', ok = true, chars = 0, pending = first;
       try {
         for (;;) {
+          if (gone) { reader.cancel().catch(() => {}); break; } // stop the model too: nobody is listening
           const { value, done: end } = pending || await reader.read();
           pending = null;
           if (end) break;
@@ -171,13 +176,13 @@ function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () 
                 const u = j.message?.usage || {};
                 usage.input = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
               } else if (j.type === 'message_delta' && j.usage) usage.output = j.usage.output_tokens || usage.output;
-              else if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') { chars += j.delta.text.length; send(controller, { choices: [{ index: 0, delta: { content: j.delta.text } }] }); }
+              else if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') { send(controller, { choices: [{ index: 0, delta: { content: j.delta.text } }] }); if (!gone) chars += j.delta.text.length; }
               else if (j.type === 'error') { ok = false; send(controller, { error: { message: j.error?.message || 'Model error' } }); }
             } else {
               if (j.usage) { usage.input = j.usage.prompt_tokens || usage.input; usage.output = j.usage.completion_tokens || usage.output; }
               if (j.error) ok = false;
-              for (const c of j.choices || []) chars += (c.delta?.content || '').length;
               if (j.choices?.length || j.error) send(controller, j);
+              if (!gone) for (const c of j.choices || []) chars += (c.delta?.content || '').length;
             }
           }
         }
@@ -186,17 +191,18 @@ function streamBack(p, { reader, first }, profile, kind = 'answer', { done = () 
         send(controller, { error: { message: 'The answer was interrupted. Please try again.' } });
       }
       send(controller, '[DONE]');
-      if (!chars) ok = false; // an empty reply does not use up an answer
+      if (!chars) ok = false; // an empty reply, or one stopped before any words arrived, does not use up an answer
       // Record usage before the function finishes.
       const cost = (usage.input * (+p.price_in || 0) + usage.output * (+p.price_out || 0)) / 1e6;
       try {
         await db('usage', { method: 'POST', body: { user_id: profile.id, provider_id: p.id, model: p.model, input_tokens: usage.input, output_tokens: usage.output, cost_usd: cost, ok, kind, first_ms: firstMs } });
       } catch (e) { console.error('usage write failed', e.message); }
       await done(); // this model has one request fewer in flight
-      controller.close();
+      try { controller.close(); } catch { /* already closed by the learner */ }
     },
   });
-  return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' } });
+  return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no',
+    ...(kind === 'answer' ? { 'x-inkwell-pass': mintPass(profile.id), 'access-control-expose-headers': 'x-inkwell-pass' } : {}) } });
 }
 
 // Lets the app's "Test connection" style checks see a model list.
