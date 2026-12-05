@@ -36,7 +36,7 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 
 ## E. Quality and trust
 - [x] E1 "Something's wrong" button with an automatic re-check, and an admin Reports list
-- [ ] E2 Fact-check of explanations by a second AI before writing
+- [x] E2 Fact-check of explanations by a second AI before writing
 - [ ] E3 Permanent test suite run before every release
 
 ## Notes

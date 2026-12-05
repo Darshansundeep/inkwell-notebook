@@ -139,6 +139,10 @@ export class MagicWriter {
       if (t === 'question' && !s.question) s.question = String(p.text || '').slice(0, 300);
       if (t === 'memory') memories.add(p.note || p.text, 'ai');
     }
+    // Fact check (in parallel with the diagram work): a second AI reads the lesson for mistakes and
+    // anything unsuitable for the learner's age, and its corrections are applied before writing.
+    const factCheck = !given && provider && !s.interrupt && !['hint', 'review', 'drawing'].includes(s.request) && parts.some(p => /heading|title|section/i.test(p.type || ''))
+      ? this.factCheck(provider, parts, s).catch(() => null) : null;
     // Real textbook diagrams are fetched (and converted) before the page is planned.
     const isDiagram = p => String(p.type || '').toLowerCase() === 'diagram' || (p.kind && !p.type);
     const reals = parts.filter(p => isDiagram(p) && /^(real|textbook|photo)$/i.test(String(p.kind || '')));
@@ -199,6 +203,15 @@ export class MagicWriter {
     }
     const drawPart = parts.find(p => String(p.type || '').toLowerCase() === 'draw');
     if (drawPart) s.drawAfter = String(drawPart.subject || drawPart.text || '');
+    if (factCheck) {
+      const res = await Promise.race([factCheck, new Promise(r => setTimeout(() => r(null), 8000))]);
+      if (this.session !== s) return;
+      if (res?.fixes?.length) this.applyFixes(parts, res.fixes);
+      if (res?.unsafe) {
+        parts.length = 0;
+        parts.push({ type: 'text', text: "That's a question to talk about with a parent or teacher. Let's get back to learning: what would you like to explore next?" });
+      }
+    }
     const deeper = parts.find(p => String(p.type || '').toLowerCase() === 'deeper');
     if (deeper) s.deeper = String(deeper.text || deeper.topic || '').slice(0, 80);
     // Hints appear in a card by the question instead of being written (often onto a new page).
@@ -229,6 +242,28 @@ export class MagicWriter {
     if (s.queue.length) this.app.aiStatus('Writing');
     s.done = true;
     if (!s.queue.length && !s.cur) this.finish();
+  }
+
+  // The second AI's review of a lesson's words. Returns { fixes: [{find, replace}], unsafe }.
+  async factCheck(provider, parts, s) {
+    const lines = parts.filter(p => /^(heading|title|section|text|bullet|step|check)$/i.test(String(p.type || ''))).map(p => String(p.text || p.title || '')).filter(Boolean);
+    if (!lines.length) return null;
+    const age = profile.get()?.age;
+    const system = `You review short lessons written by an AI tutor for a ${age ? age + '-year-old' : 'school'} learner. Check every statement for factual errors (science, maths, history, geography) and for anything not suitable for that age.
+Reply ONLY with JSON lines:
+- if everything is correct and suitable: {"type":"ok"}
+- for each factual error (at most 3): {"type":"fix","find":"<the exact wrong words, copied from the lesson>","replace":"<the corrected words>","why":"<short reason>"}
+- if the lesson is not suitable for the learner's age: {"type":"unsafe","why":"<short reason>"}
+Do not rewrite style or wording that is correct.`;
+    const found = [], parser = new PartParser(p => found.push(p));
+    for await (const d of streamText(provider, { question: lines.map((l, i) => `${i + 1}. ${l}`).join('\n'), history: [], system, kind: 'review' }, s.ctrl.signal)) parser.push(d);
+    parser.end();
+    return { fixes: found.filter(p => /fix/i.test(p.type || '') && p.find && p.replace != null).slice(0, 3), unsafe: found.some(p => /unsafe/i.test(p.type || '')) };
+  }
+  applyFixes(parts, fixes) {
+    for (const f of fixes) for (const p of parts) for (const k of ['text', 'title']) {
+      if (typeof p[k] === 'string' && p[k].includes(f.find)) { p[k] = p[k].split(f.find).join(String(f.replace)); (this.factFixed ||= []).push(f); }
+    }
   }
 
   // One diagram part for a lesson section that has no working visual. Tries twice.

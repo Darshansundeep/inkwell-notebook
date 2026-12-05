@@ -12,7 +12,7 @@ export const POST = handle(async request => {
   const asked = request.headers.get('x-inkwell-kind');
   // Background jobs need the pass from a recent real answer (admins excepted); otherwise they count as answers.
   const passOk = profile.role === 'admin' || validPass(request.headers.get('x-inkwell-pass'), profile.id);
-  const kind = (asked === 'helper' || asked === 'check') && passOk ? asked : 'answer';
+  const kind = (asked === 'helper' || asked === 'check' || asked === 'review') && passOk ? asked : 'answer';
   const [quota, used] = await Promise.all([quotaFor(profile), usedToday(profile.id, kind)]);
   if (kind === 'answer' && used >= quota) throw new HttpError(429, `You've used all ${quota} answer${quota === 1 ? '' : 's'} for today. Come back tomorrow for more!`);
   if (kind !== 'answer' && used >= quota + 5) throw new HttpError(429, 'Too many requests today. Please try again tomorrow.');
@@ -27,8 +27,12 @@ export const POST = handle(async request => {
     body.max_tokens = Math.min(+body.max_tokens || 2500, 2500);
   }
   if (kind === 'check') body.max_tokens = Math.min(+body.max_tokens || 900, 900); // a diagram check: short list of verdicts
+  if (kind === 'review') {
+    if (hasImage) throw new HttpError(400, 'Review requests cannot include images.');
+    body.max_tokens = Math.min(+body.max_tokens || 700, 700);  // a fact check: a few corrections at most
+  }
 
-  const role = kind === 'answer' ? (hasImage ? 'vision' : 'lesson') : kind;   // lesson | vision | helper | check
+  const role = kind === 'answer' ? (hasImage ? 'vision' : 'lesson') : kind === 'review' ? 'helper' : kind;   // lesson | vision | helper | check
   const needsVision = hasImage || kind === 'check';
   const candidates = await routeModels(role, needsVision);
   if (!candidates.length) throw new HttpError(503, needsVision ? 'No model that can read handwriting is switched on yet. Please tell the Inkwell admin.' : 'No AI model is set up yet. Please tell the Inkwell admin.');
