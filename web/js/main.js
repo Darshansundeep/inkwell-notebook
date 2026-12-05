@@ -10,6 +10,8 @@ import { MagicWriter } from './ai.js';
 import { loadHand } from './handwriting.js';
 import { learnlog, summary, fmtDuration, dayKey, learnerDigest } from './learnlog.js';
 import { findDiagram } from './realdiagram.js';
+import { DrawLesson } from './drawlesson.js';
+import { SUBJECTS, thumbSVG, findSubject } from './drawlib.js';
 import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds, inkLines } from './ink.js';
 
 const TEMPLATES = [
@@ -30,7 +32,7 @@ const app = {
 // ---------------------------------------------------------------- editor & writer
 
 const editor = new Editor($('#stage'), {
-  onChange: page => { app.queueSave(page); markReady(); },
+  onChange: page => { app.queueSave(page); markReady(); updatePageHint(); },
   onSelection: box => showSelMenu(box),
   onPen: () => renderFingerBtn(),
   onInkStart: () => clearTimeout(interruptTimer),
@@ -44,6 +46,7 @@ const editor = new Editor($('#stage'), {
 });
 editor.fingerMode = settings.get('fingerMode') || 'auto';
 const writer = new MagicWriter(editor, app);
+const draw = new DrawLesson(editor, app);
 
 app.toast = toast;
 app.narrate = text => {
@@ -67,6 +70,7 @@ app.aiStatus = text => {
   $('#start-btn').classList.toggle('busy', !!text);
   if (text) $('#start-btn').classList.remove('ready');
   updateHintBtn();
+  updatePageHint();
 };
 
 // ---------------------------------------------------------------- writing while the AI answers
@@ -132,6 +136,7 @@ window.addEventListener('pagehide', () => flushSave());
 
 async function showLibrary() {
   writer.stop();
+  draw.stop();
   editor.clearSelection();
   closePops();
   await flushSave();
@@ -139,6 +144,7 @@ async function showLibrary() {
   $('#editor').classList.add('hidden');
   $('#dashboard').classList.add('hidden');
   $('#library').classList.remove('hidden');
+  renderHome();
   const grid = $('#nb-grid');
   grid.replaceChildren(h('div', { class: 'nb-card' },
     h('button', { class: 'nb-cover nb-new', onclick: () => openNewNotebook(), html: '<div><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New notebook</div>' })));
@@ -240,6 +246,7 @@ async function openNotebook(id) {
   renderGoal(); renderTimer();
   setTimeout(maybeOfferReview, 1500);
   await goToPage(Math.min(nb.lastPage || 0, nb.pageIds.length - 1));
+  if (profile.get()) setTimeout(startTour, 700); // first time in a notebook: a short tour (once)
 }
 
 async function getPage(id) {
@@ -260,6 +267,7 @@ async function goToPage(i) {
   app.pageIdx = i;
   nb.lastPage = i;
   editor.setPage(page);
+  updatePageHint();
   updatePageInd();
   updatePaperBtn();
   if (!$('#pages-panel').classList.contains('hidden')) renderPagesPanel();
@@ -499,6 +507,7 @@ $('#more-menu').addEventListener('click', async e => {
   closePops();
   if (act === 'type') openTypeDialog();
   else if (act === 'learning') showDashboard('editor');
+  else if (act === 'draw') openDrawPicker();
   else if (act === 'png') exportPNG();
   else if (act === 'pdf') exportPDF();
   else if (act === 'clear') {
@@ -684,6 +693,8 @@ const settingsTabs = (() => {
     if (title || !panel) { panel = h('section', { class: 'set-panel' }); panel.dataset.title = title || 'General'; panels.append(panel); }
     panel.append(el);
   }
+  const ORDER = ['Learner', 'Goals & breaks', 'Parents', 'Account', 'AI models', 'Magic writing', 'Pen & touch', 'About'];
+  [...panels.children].sort((a, b) => ORDER.indexOf(a.dataset.title) - ORDER.indexOf(b.dataset.title)).forEach(p => panels.append(p));
   dlg.append(nav, panels);
   dlg.classList.add('tabbed');
   let current = null;
@@ -696,7 +707,10 @@ const settingsTabs = (() => {
     refresh() {
       // A tab is hidden when everything in it is hidden (e.g. "AI models" for signed-in learners).
       const visible = $$('.set-panel', panels).filter(p => [...p.children].some(c => !c.classList.contains('hidden')));
-      nav.replaceChildren(...visible.map(p => h('button', { type: 'button', 'data-title': p.dataset.title, onclick: () => show(p.dataset.title) }, p.dataset.title)));
+      const ADV = ['AI models', 'Magic writing', 'Pen & touch', 'About'];
+      const btn = p => h('button', { type: 'button', 'data-title': p.dataset.title, onclick: () => show(p.dataset.title) }, p.dataset.title === 'Magic writing' ? 'Writing & voice' : p.dataset.title);
+      const everyday = visible.filter(p => !ADV.includes(p.dataset.title)), adv = visible.filter(p => ADV.includes(p.dataset.title));
+      nav.replaceChildren(...everyday.map(btn), ...(adv.length ? [h('small', { class: 'set-sep' }, 'Advanced'), ...adv.map(btn)] : []));
       show(visible.some(p => p.dataset.title === current) ? current : visible[0]?.dataset.title);
     },
   };
@@ -954,6 +968,7 @@ async function showDashboard(from) {
   const recent = h('ul', { class: 'recent' }, ...d.recent.map(e => h('li', {},
     h('span', {}, e.kind === 'lesson' ? `Learned ${e.topic}${e.subject && e.subject !== 'General' ? ` (${e.subject})` : ''}`
       : e.kind === 'answer' ? `Answered a question on ${e.topic}: ${e.result === 'correct' ? 'right ✓' : e.result === 'partly' ? 'partly right' : 'not yet'}`
+      : e.kind === 'drawing' ? `Drew a ${e.drawing} (${{ trace: 'traced', copy: 'copied', memory: 'from memory' }[e.level] || e.level}) · ${e.score}%`
       : `Handwriting scored ${e.score}/${e.max}`),
     h('small', {}, fmtDate(e.at)))));
   side.append(h('div', { class: 'card' }, h('h3', {}, 'Recent activity'), d.recent.length ? recent : h('p', { class: 'hint' }, 'Nothing yet.')));
@@ -973,7 +988,8 @@ async function showDashboard(from) {
     h('div', { class: 'badges' }, ...badgesFor(d).map(([icon, name, got]) => h('span', { class: 'badge-item' + (got ? '' : ' locked'), title: got ? 'Earned' : 'Not yet' }, h('i', {}, icon), name))));
   body.replaceChildren(tiles, timeCard, pathCard, h('div', { class: 'dash-cols' }, topicsCard, side), badges);
   const days = d.days.map((x, i) => ({ value: x.minutes, label: x.date.toLocaleDateString([], { weekday: 'narrow' }) + ' ' + x.date.getDate(), tip: `${x.minutes} min · ${x.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`, today: i === d.days.length - 1 }));
-  timeCard.append(columns(timeCard, days, null, 180));
+  if (days.every(x => !x.minutes)) timeCard.append(h('div', { class: 'chart-empty' }, 'Your learning time will show here after your first lesson.'));
+  else timeCard.append(columns(timeCard, days, null, 180));
 }
 
 function tile(label, value, sub) {
@@ -1142,7 +1158,7 @@ async function endSession() {
 }
 function sessionMenu() {
   const mins = Math.floor(sessionSecs() / 60);
-  showPop({ title: 'This session', big: `${mins} min`, text: 'Take a short break, or end the session for today.',
+  showPop({ title: 'This session', big: mins < 1 ? 'Just started' : `${mins} min`, text: 'Take a short break, or end the session for today.',
     actions: [{ label: 'End session', run: endSession }, { label: 'Take a break', run: startBreak }, { label: 'Keep going', primary: true }], ttl: 12000 });
 }
 $('#session-timer').onclick = sessionMenu;
@@ -1170,7 +1186,7 @@ $('#break-done').onclick = () => {
 
 // ---------------------------------------------------------------- proficiency pop-up
 
-const LEVEL_COLOR = { Mastered: '#1f7a45', Good: '#2448a8', Learning: '#a85a0c', New: '#77736b' };
+const LEVEL_COLOR = { Mastered: '#1f7a45', Good: '#2448a8', Learning: '#a85a0c', Started: '#5d5a54', New: '#77736b' };
 async function topicProficiency(topic) {
   const d = await summary();
   for (const list of Object.values(d.subjects)) for (const t of list) {
@@ -1375,20 +1391,46 @@ $('#dash-report').onclick = weeklyReport;
 function openProfile(first = false) {
   const dlg = $('#profile-dlg');
   const p = profile.get() || {};
-  $('#pf-title').textContent = first ? 'Welcome! Who is learning?' : 'Learner profile';
-  $('#pf-intro').classList.toggle('hidden', !first);
   $('#pf-name').value = p.name || '';
   $('#pf-age').value = p.age || '';
   $('#pf-level').replaceChildren(...LEVELS.map(([v, l]) => h('option', { value: v, selected: v === (p.level || 'basics') }, l)));
   $('#pf-interests').value = p.interests || '';
   $('#pf-safe').checked = p.childSafe ?? true;
+  $('#pf-narrate').checked = !!settings.get('narrate');
   $('#pf-styles').replaceChildren(...STYLES.map(([v, l]) => h('label', {}, h('input', { type: 'checkbox', value: v, checked: (p.styles || ['diagrams', 'steps']).includes(v) }), l)));
-  let levelTouched = !!p.level;
+  let font = settings.get('font') === 'school' ? 'school' : 'felix';
+  const showFont = () => $$('#pf-font button').forEach(b => b.classList.toggle('active', b.dataset.font === font));
+  $$('#pf-font button').forEach(b => b.onclick = () => { font = b.dataset.font; showFont(); });
+  showFont();
+  // The level follows the age unless it is changed by hand.
+  let levelTouched = !!p.level && !first;
+  const levelName = () => (LEVELS.find(l => l[0] === $('#pf-level').value) || LEVELS[0])[1];
+  const showLevel = () => {
+    $('#pf-level-line').replaceChildren(...(+$('#pf-age').value || levelTouched
+      ? ['Explaining at: ', h('b', {}, levelName()), ' ', h('button', { type: 'button', class: 'linkish', onclick: () => { $('#pf-level-wrap').classList.remove('hidden'); $('#pf-level-line').classList.add('hidden'); } }, 'Change')]
+      : ['Your age helps Inkwell explain things at the right level.']));
+  };
   $('#pf-level').onchange = () => { levelTouched = true; };
-  $('#pf-age').oninput = () => { if (!levelTouched) $('#pf-level').value = levelForAge($('#pf-age').value); };
-  dlg.oncancel = e => { if (first) e.preventDefault(); };
-  $('#profile-form').onsubmit = e => {
-    e.preventDefault();
+  $('#pf-age').oninput = () => { if (!levelTouched) $('#pf-level').value = levelForAge($('#pf-age').value); showLevel(); };
+  $('#pf-level-wrap').classList.add('hidden'); $('#pf-level-line').classList.remove('hidden');
+  showLevel();
+  // First time: two short steps (who, then how you like to learn). Later: everything on one page.
+  let step = 1;
+  const show = () => {
+    const two = first && step === 2;
+    $('#pf-title').textContent = !first ? 'Learner profile' : step === 1 ? 'Welcome! Who is learning?' : 'Help me teach you better';
+    $('#pf-intro').textContent = !first ? '' : step === 1 ? 'Inkwell explains things at the right level for you. You can change this any time in Settings.' : 'All optional. You can change these later in Settings.';
+    $('#pf-intro').classList.toggle('hidden', !first);
+    $('#pf-dots').classList.toggle('hidden', !first);
+    $$('#pf-dots i').forEach((d, i) => d.classList.toggle('on', i === step - 1));
+    $('#pf-step1').classList.toggle('hidden', first && step === 2);
+    $('#pf-step2').classList.toggle('hidden', first && step === 1);
+    $('#pf-back').classList.toggle('hidden', !two);
+    $('#pf-skip').classList.toggle('hidden', !two);
+    $('#pf-go').textContent = first && step === 1 ? 'Next' : first ? 'Start learning' : 'Save';
+  };
+  $('#pf-back').onclick = () => { step = 1; show(); };
+  const save = () => {
     const level = $('#pf-level').value;
     profile.set({
       ...p, name: $('#pf-name').value.trim(), age: +$('#pf-age').value || null, level,
@@ -1397,15 +1439,31 @@ function openProfile(first = false) {
       childSafe: $('#pf-safe').checked,
       styles: $$('#pf-styles input:checked').map(i => i.value),
     });
+    settings.set('narrate', $('#pf-narrate').checked);
+    if ((settings.get('font') === 'school') !== (font === 'school')) { settings.set('font', font); renderFonts?.(); }
     dlg.close();
     renderLearner();
     if (first && !account.hosted && !providerStore.list().length) { toast('Now connect an AI model.', 3000); openSettings(); editProvider(null); }
+    else if (first) setTimeout(startTour, 500);
   };
+  $('#pf-skip').onclick = save;
+  dlg.oncancel = e => { if (first) e.preventDefault(); };
+  $('#profile-form').onsubmit = e => {
+    e.preventDefault();
+    if (first && step === 1) {
+      if (!$('#pf-name').value.trim()) return $('#pf-name').focus();
+      step = 2; return show();
+    }
+    save();
+  };
+  show();
   dlg.showModal();
 }
 
 function renderLearner() {
   const p = profile.get() || {};
+  $('#mem-note').textContent = (account.hosted ? 'Saved to your account, so it follows you to every device you sign in on. ' : 'Saved on this device. ')
+    + 'The AI adds notes as it learns what you like and find hard, and your "Too easy / Too hard" taps adjust the level.';
   $('#lp-summary').textContent = (p.name || 'Learner') + (p.age ? `, ${p.age}` : '');
   const lvl = (LEVELS.find(l => l[0] === p.level) || LEVELS[3])[1];
   const shift = p.shift ? ` · tuned ${p.shift > 0 ? 'deeper' : 'simpler'} (${p.shift > 0 ? '+' : ''}${p.shift})` : '';
@@ -1430,6 +1488,10 @@ let fbTimer = null, fbTopic = '';
 app.offerFeedback = topic => {
   fbTopic = topic;
   setTimeout(tidyMemories, 2000);
+  // Ask "How was that?" now and then (first lesson, then every third), not after every answer.
+  const n = +localStorage.getItem('inkwell.fbCount') || 0;
+  localStorage.setItem('inkwell.fbCount', String(n + 1));
+  if (n % 3 !== 0) return;
   $('#feedback').classList.remove('hidden');
   clearTimeout(fbTimer);
   fbTimer = setTimeout(() => $('#feedback').classList.add('hidden'), 20000);
@@ -1443,6 +1505,129 @@ $('#feedback').addEventListener('click', e => {
   learnlog.add({ kind: 'feedback', rating: kind, topic: String(fbTopic || '').slice(0, 80), kinds: app.lesson()?.kinds || [] });
   toast(kind === 'right' ? "Great, I'll keep this level." : kind === 'easy' ? "Got it, I'll go a bit deeper next time." : "Got it, I'll explain more simply next time.");
 });
+
+// ---------------------------------------------------------------- first-use guidance
+
+// A faint prompt on an empty page, so a new learner knows where to start. It goes away on the first stroke.
+function updatePageHint() {
+  const show = !$('#editor').classList.contains('hidden') && !writer.busy && !draw.active && !!editor.page && !editor.page.strokes.length;
+  $('#page-hint').classList.toggle('hidden', !show);
+}
+$('#stage').addEventListener('pointerdown', () => $('#page-hint').classList.add('hidden'));
+
+// One-time tour of the main controls, shown after the welcome (or the first time a notebook opens).
+const TOUR = [
+  ['#stage', 'Write any question on the page, with a stylus or your finger.'],
+  ['#start-btn', 'Then tap Teach me. Inkwell answers right on the page, with a drawing that explains it.'],
+  ['#tools', 'Pen, pencil, marker, highlighter, eraser and select. Tap the colour dot to change colour and size.'],
+  ['#session-timer', 'Your session clock. Tap it to take a break or end the session. The ring next to it is your daily goal.'],
+  ['#more', 'More: type a question, see My learning, Learn to draw, and export pages.'],
+];
+let tourStep = -1;
+function startTour() {
+  if (localStorage.getItem('inkwell.tour') || $('#editor').classList.contains('hidden')) return;
+  tourStep = 0; showTourStep();
+}
+function showTourStep() {
+  const t = $('#tour');
+  if (tourStep < 0 || tourStep >= TOUR.length) { t.classList.add('hidden'); $$('.tour-target').forEach(e => e.classList.remove('tour-target')); if (tourStep >= TOUR.length) localStorage.setItem('inkwell.tour', '1'); tourStep = -1; return; }
+  const [sel, text] = TOUR[tourStep];
+  const target = $(sel);
+  $$('.tour-target').forEach(e => e.classList.remove('tour-target'));
+  if (sel !== '#stage') target?.classList.add('tour-target');
+  $('#tour-text').textContent = text;
+  $('#tour-count').textContent = `${tourStep + 1} of ${TOUR.length}`;
+  $('#tour-next').textContent = tourStep === TOUR.length - 1 ? 'Got it' : 'Next';
+  t.classList.remove('hidden');
+  const r = sel === '#stage' ? { left: innerWidth / 2 - 10, right: innerWidth / 2 + 10, top: innerHeight * 0.32, bottom: innerHeight * 0.32 } : target.getBoundingClientRect();
+  const w = Math.min(320, innerWidth - 24), below = r.top < innerHeight / 2;
+  t.style.width = w + 'px';
+  t.style.left = Math.max(12, Math.min(innerWidth - w - 12, (r.left + r.right) / 2 - w / 2)) + 'px';
+  t.style.top = below ? (r.bottom + 12) + 'px' : 'auto';
+  t.style.bottom = below ? 'auto' : (innerHeight - r.top + 12) + 'px';
+  t.classList.toggle('up', !below);
+}
+$('#tour-next').onclick = () => { tourStep++; showTourStep(); };
+$('#tour-skip').onclick = () => { tourStep = TOUR.length; showTourStep(); };
+
+// Escape closes open menus (the ⋯ menu, colour picker…).
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePops(); });
+
+// ---------------------------------------------------------------- library home
+
+async function renderHome() {
+  const box = $('#lib-home');
+  const p = profile.get() || {};
+  const hr = new Date().getHours();
+  const hello = `${hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening'}${p.name ? ', ' + p.name : ''}`;
+  const [d, nbs] = await Promise.all([summary(), store.listNotebooks()]);
+  const goal = goalState(), target = +settings.get('dailyGoal') || 5;
+  const last = nbs.find(n => n.id === localStorage.getItem('inkwell.last')) || nbs.sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+  const all = Object.values(d.subjects).flat().filter(t => !/^Drawing:/.test(t.name));
+  const review = all.filter(t => t.attempts && t.level !== 'Mastered').sort((a, b) => (a.mastery - b.mastery) || (a.last - b.last))[0];
+  const sub = d.streak > 1 ? `${d.streak} days in a row. Keep it going!` : d.answers ? 'Pick up where you left off, or start something new.' : 'Write any question in a notebook and tap Teach me.';
+  const cards = [];
+  if (last) cards.push(h('button', { class: 'home-card primary', onclick: () => openNotebook(last.id) },
+    h('small', {}, 'Continue'), h('b', {}, last.title), h('span', {}, last.lesson?.topic ? `Last lesson: ${last.lesson.topic}` : `${last.pageIds.length} page${last.pageIds.length === 1 ? '' : 's'}`)));
+  cards.push(h('div', { class: 'home-card' }, h('small', {}, "Today's goal"), h('b', {}, `${Math.min(goal.count, target)} of ${target}`),
+    h('div', { class: 'home-meter' }, h('i', { style: { width: `${Math.min(100, (goal.count / target) * 100)}%` } })), h('span', {}, goal.count >= target ? 'Goal reached. Brilliant!' : 'questions answered today')));
+  if (review && last) cards.push(h('button', { class: 'home-card', onclick: async () => { await openNotebook(last.id); runAsk({ question: `Give me one practice question on ${review.name}`, quiet: true, anchorY: editor.contentBottom() }); } },
+    h('small', {}, 'Practise'), h('b', {}, review.name), h('span', {}, review.mistakes?.[0] ? `Last time: ${review.mistakes[0]}` : 'A quick question to keep it fresh')));
+  cards.push(h('button', { class: 'home-card', onclick: () => openDrawPicker() }, h('small', {}, 'New'), h('b', {}, 'Learn to draw'), h('span', {}, 'Step-by-step drawings with stars for each step')));
+  box.replaceChildren(h('div', { class: 'home-hello' }, h('h1', {}, hello), h('p', {}, sub)), h('div', { class: 'home-cards' }, ...cards));
+}
+
+// ---------------------------------------------------------------- learn to draw
+
+app.newPlainPage = async () => {
+  if (!app.nb) return null;
+  const cur = editor.page;
+  if (cur && !cur.strokes.length) { editor.setTemplate('plain'); return cur; }
+  const at = app.pageIdx + 1;
+  await insertPage(at, 'plain');
+  await goToPage(at);
+  return editor.page;
+};
+app.drawMode = on => {
+  $('#editor').classList.toggle('drawing', on);
+  $('#draw-bar').classList.toggle('hidden', !on);
+  updateHintBtn(); updatePageHint();
+};
+async function ensureNotebook() {
+  if (app.nb && !$('#editor').classList.contains('hidden')) return;
+  const nbs = await store.listNotebooks();
+  const last = nbs.find(n => n.id === localStorage.getItem('inkwell.last')) || nbs[0];
+  if (last) await openNotebook(last.id);
+  else { await createNotebook('My notebook', 'plain'); const n = (await store.listNotebooks())[0]; if (n) await openNotebook(n.id); }
+}
+function openDrawPicker(message) {
+  const dlg = $('#draw-dlg');
+  let pick = null, level = 'trace';
+  $('#draw-form .hint').textContent = message || 'Pick something to draw. Inkwell shows it one simple shape at a time.';
+  $('#draw-grid').replaceChildren(...SUBJECTS.map(sj => h('button', { type: 'button', class: 'draw-tile', 'data-id': sj.id, onclick: e => {
+    pick = sj.id; $$('#draw-grid .draw-tile').forEach(b => b.classList.toggle('active', b === e.currentTarget)); $('#draw-go').disabled = false;
+  } }, h('span', { class: 'draw-thumb', html: thumbSVG(sj) }), h('b', {}, sj.name), h('small', {}, `${sj.steps.length} steps`))));
+  $$('#draw-level button').forEach(b => { b.classList.toggle('active', b.dataset.level === level); b.onclick = () => { level = b.dataset.level; $$('#draw-level button').forEach(x => x.classList.toggle('active', x === b)); }; });
+  $('#draw-go').disabled = true;
+  $('#draw-cancel').onclick = () => dlg.close();
+  $('#draw-form').onsubmit = async e => { e.preventDefault(); if (!pick) return; dlg.close(); await ensureNotebook(); draw.start(pick, level); };
+  dlg.showModal();
+}
+app.openDrawPicker = openDrawPicker;
+$('#draw-btn').onclick = () => openDrawPicker();
+// The AI was asked to teach a drawing.
+app.startDrawing = async subject => {
+  const sj = findSubject(subject);
+  if (sj) { await ensureNotebook(); draw.start(sj.id, 'trace'); }
+  else openDrawPicker(subject ? `I can't teach "${subject}" step by step yet. Pick one of these to start:` : undefined);
+};
+// The learner asked for feedback on a finished drawing: the AI looks at it and writes on the page.
+app.askDrawingFeedback = (strokes, info) => {
+  if (!strokes.length) return toast('Draw something first.');
+  app.drawingInfo = info;
+  const image = strokesImage(strokes, 'plain', 1100, []);
+  runAsk({ question: '', image, request: 'drawing', anchorY: editor.contentBottom() });
+};
 
 // ---------------------------------------------------------------- the AI's knowledge of the learner
 

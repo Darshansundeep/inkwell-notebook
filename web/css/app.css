@@ -662,3 +662,97 @@ dialog h3 { font-size: 22px; font-weight: 650; }
 /* sign-in card matches the landing page */
 #auth { background: #f7f4ee; }
 .auth-box h1 { font-family: ui-serif, "New York", "Iowan Old Style", Palatino, Georgia, serif; font-weight: 600; font-size: 34px; letter-spacing: -.025em; }
+
+/* ================================================================ UX round: guidance, home, drawing, readability */
+
+/* readable helper text and calmer greys */
+.hint, .card-sub, .muted { font-size: 14.5px; color: #5f5a51; line-height: 1.5; }
+.field { font-size: 14px; }
+/* serif headings, matching the landing page */
+.brand b, .lib-head .brand b, #dashboard .brand b, .sheet h3, .dlg-head h3, .home-hello h1, .lib-section {
+  font-family: ui-serif, "New York", "Iowan Old Style", Palatino, Georgia, serif; font-weight: 600; letter-spacing: -.015em; }
+
+/* empty page prompt */
+.page-hint { position: absolute; z-index: 1; left: 50%; top: calc(var(--tb-h) + var(--safe-top) + 26%); transform: translateX(-50%); pointer-events: none;
+  font-family: ui-serif, "New York", Palatino, Georgia, serif; font-style: italic; font-size: clamp(20px, 2.6vw, 28px); line-height: 1.45; color: rgba(60, 56, 48, .38); text-align: center;
+  animation: hint-in .9s ease both; }
+.page-hint b { font-style: normal; font-weight: 600; color: rgba(60, 56, 48, .5); }
+.page-hint.hidden { display: none; }
+@keyframes hint-in { from { opacity: 0; transform: translate(-50%, 6px); } }
+
+/* one-time tour */
+.tour { position: fixed; z-index: 60; background: #1d1c1a; color: #f6f3ec; border-radius: 16px; padding: 16px 16px 12px; box-shadow: 0 18px 40px rgba(28, 24, 16, .3); font-size: 15.5px; line-height: 1.5; animation: pill-in .25s ease both; }
+.tour.hidden { display: none; }
+.tour p { margin: 0 0 12px; }
+.tour-foot { display: flex; align-items: center; gap: 8px; }
+.tour-foot span { flex: 1; font-size: 12.5px; opacity: .6; }
+.tour .btn.ghost { color: #f6f3ec; border-color: rgba(246, 243, 236, .25); background: transparent; }
+.tour .btn.primary { background: #f6f3ec; color: #1d1c1a; }
+.tour-target { position: relative; z-index: 59; box-shadow: 0 0 0 4px rgba(36, 72, 184, .45) !important; border-radius: 999px; }
+
+/* "How was that?" sits low, near the answer, instead of over the top of the page */
+#feedback.feedback { top: auto; bottom: calc(26px + var(--safe-bottom)); left: 24px; transform: none; }
+@media (max-width: 600px) { #feedback.feedback { bottom: calc(84px + var(--safe-bottom)); left: 50%; transform: translateX(-50%); } }
+
+/* welcome in two steps */
+.pf-steps { display: flex; gap: 6px; margin-bottom: 10px; }
+.pf-steps i { width: 22px; height: 4px; border-radius: 4px; background: #e4dfd5; }
+.pf-steps i.on { background: var(--ink, #1c1b19); }
+.pf-steps.hidden { display: none; }
+.pf-level-line { margin: 6px 0 2px; font-size: 14.5px; color: #5f5a51; }
+.pf-level-line.hidden { display: none; }
+.linkish { border: 0; background: none; color: var(--accent, #2b55c9); font: inherit; font-weight: 600; cursor: pointer; padding: 0 2px; }
+.pf-seg { margin-bottom: 10px; }
+#profile-dlg .field input, #profile-dlg .field select { font-size: 16px; }
+
+/* library home */
+.lib-home { margin: 6px 0 30px; }
+.home-hello h1 { font-size: clamp(30px, 4vw, 40px); margin: 0 0 4px; }
+.home-hello p { margin: 0 0 18px; color: #5f5a51; font-size: 16px; }
+.home-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+.home-card { text-align: left; display: grid; gap: 4px; align-content: start; padding: 18px 18px 16px; border-radius: 20px; border: 1px solid rgba(28, 24, 16, .08); background: var(--surface, #fff); font: inherit; color: inherit; cursor: pointer; transition: transform .15s ease, box-shadow .2s ease; }
+div.home-card { cursor: default; }
+button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transform: translateY(-1px); }
+.home-card small { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8a857b; }
+.home-card b { font-family: ui-serif, "New York", Palatino, Georgia, serif; font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.home-card span { font-size: 14px; color: #5f5a51; }
+.home-card.primary { background: #1d1c1a; color: #f6f3ec; border-color: #1d1c1a; }
+.home-card.primary small, .home-card.primary span { color: rgba(246, 243, 236, .7); }
+.home-meter { height: 6px; border-radius: 6px; background: #ece7dd; overflow: hidden; margin: 6px 0 2px; }
+.home-meter i { display: block; height: 100%; background: #2f9e62; border-radius: 6px; }
+
+/* dashboard: empty chart, honest levels */
+.chart-empty { display: grid; place-items: center; height: 150px; border: 1.5px dashed #ddd7cb; border-radius: 14px; color: #6f6a60; font-size: 15px; margin-top: 8px; text-align: center; padding: 0 16px; }
+.level.Started { background: #f1efe9; color: #5d5a54; }
+.path .node.Started { background: #f1efe9; color: #5d5a54; }
+
+/* settings: everyday tabs, then advanced */
+.set-sep { display: block; margin: 14px 10px 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #9a948a; }
+@media (max-width: 700px) { .set-sep { display: none; } }
+
+/* drawing lesson */
+#editor.drawing .start-fab, #editor.drawing .hint-fab, #editor.drawing .choice-bar, #editor.drawing #feedback { display: none !important; }
+.draw-bar { position: absolute; z-index: 4; left: 50%; bottom: calc(22px + var(--safe-bottom)); transform: translateX(-50%); width: min(820px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 14px; padding: 12px 12px 12px 20px; border-radius: 22px; background: #fffdf9; border: 1px solid rgba(28, 24, 16, .08);
+  box-shadow: 0 18px 44px rgba(28, 24, 16, .16); animation: pill-in .25s ease both; }
+.draw-bar.hidden { display: none; }
+.db-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.db-text small { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #8a857b; }
+.db-text b { font-size: 17px; font-weight: 600; line-height: 1.35; }
+.db-stars { color: #e0a800; font-size: 20px; letter-spacing: 2px; }
+.db-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.db-actions .btn { white-space: nowrap; }
+.db-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
+@media (max-width: 640px) { .draw-bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px; } .db-actions { justify-content: stretch; } .db-actions .btn { flex: 1; } }
+
+/* drawing picker */
+.draw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; margin: 8px 0 16px; max-height: 46vh; overflow-y: auto; padding: 2px; }
+.draw-tile { display: grid; justify-items: center; gap: 2px; padding: 12px 8px 10px; border-radius: 16px; border: 1.5px solid rgba(28, 24, 16, .08); background: #fffdf9; font: inherit; color: inherit; cursor: pointer; }
+.draw-tile.active { border-color: var(--accent, #2b55c9); box-shadow: 0 0 0 3px rgba(43, 85, 201, .15); }
+.draw-thumb { width: 72px; height: 72px; color: #34322d; }
+.draw-thumb svg { width: 100%; height: 100%; }
+.draw-tile b { font-size: 15px; }
+.draw-tile small { font-size: 12px; color: #8a857b; }
+.draw-levels { display: grid; grid-template-columns: repeat(3, 1fr); }
+.draw-levels button { display: grid; gap: 2px; padding: 10px 8px; }
+.draw-levels small { font-size: 12px; font-weight: 400; color: #8a857b; }

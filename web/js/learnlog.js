@@ -78,7 +78,8 @@ export async function summary() {
   }
   for (const t of topics.values()) {
     t.mastery = t.attempts ? (t.correct + t.partly * 0.5) / t.attempts : 0;
-    t.level = !t.attempts ? 'New' : t.mastery >= 0.85 && t.attempts >= 2 ? 'Mastered' : t.mastery >= 0.6 ? 'Good' : 'Learning';
+    // A level needs a few answers behind it before it means anything.
+    t.level = !t.attempts ? 'New' : t.attempts < 3 ? 'Started' : t.mastery >= 0.85 ? 'Mastered' : t.mastery >= 0.6 ? 'Good' : 'Learning';
   }
   const bySubject = {};
   for (const t of [...topics.values()].sort((a, b) => b.last - a.last)) (bySubject[t.subject] ||= []).push(t);

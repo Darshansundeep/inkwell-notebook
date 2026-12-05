@@ -268,12 +268,12 @@ async function userLearning(u) {
     topics.set(norm(e.topic), t);
   }
   const list = [...topics.values()].sort((a, b) => b.last - a.last);
-  const level = t => { const m = t.attempts ? (t.right + t.partly * 0.5) / t.attempts : 0; return !t.attempts ? 'New' : m >= 0.85 && t.attempts >= 2 ? 'Mastered' : m >= 0.6 ? 'Good' : 'Learning'; };
+  const level = t => { const m = t.attempts ? (t.right + t.partly * 0.5) / t.attempts : 0; return !t.attempts ? 'New' : t.attempts < 3 ? 'Started' : m >= 0.85 ? 'Mastered' : m >= 0.6 ? 'Good' : 'Learning'; };
   const answers = log.filter(e => e.kind === 'answer'), right = answers.filter(e => e.result === 'correct').length;
   const mins = Math.round(Object.values(state?.times || {}).reduce((a, b) => a + (+b || 0), 0) / 60);
   const p = state?.profile || {};
   const mems = state?.memories || [];
-  const pill = l => h('span', { class: 'pill-status ' + ({ Mastered: 'on', Good: 'on', Learning: 'bad', New: 'off' }[l]) }, l);
+  const pill = l => h('span', { class: 'pill-status ' + ({ Mastered: 'on', Good: 'on', Learning: 'bad', Started: 'off', New: 'off' }[l]) }, l);
   const render = () => dlg.replaceChildren(h('div', {},
     h('h3', {}, `${loginName(u.email)} · learning`),
     h('p', { class: 'hint' }, [p.name && `Learner name: ${p.name}`, p.age && `age ${p.age}`, p.level && `level: ${p.level}`, p.interests && `interests: ${p.interests}`].filter(Boolean).join(' · ') || 'No learner profile yet.'),

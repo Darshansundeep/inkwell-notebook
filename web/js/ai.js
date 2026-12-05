@@ -173,6 +173,8 @@ export class MagicWriter {
       }
       if (!parts.some(p => !/^(memory|question)$/i.test(String(p.type || '')))) { s.raw = ''; s.silent = true; s.readyDone(); this.finish(); return; }
     }
+    const drawPart = parts.find(p => String(p.type || '').toLowerCase() === 'draw');
+    if (drawPart) s.drawAfter = String(drawPart.subject || drawPart.text || '');
     if (!s.resume) this.record(parts, page, s);
     const secs = sections(parts);
     if (!secs.length) { s.done = true; s.allParts = parts; s.readyDone(); this.finish(); return; } // error or empty answer: never hang
@@ -258,6 +260,10 @@ export class MagicWriter {
       out.push(`SUMMARY REQUEST: write a summary card for the topic "${l.topic || 'this lesson'}" (see SUMMARY rule).`);
     } else if (s.request === 'review') {
       out.push(`DAILY REVIEW: the learner is starting a quick review of topics learned on earlier days: ${(l.review || []).join(', ')}. Write a short friendly heading "Quick review" (subject "Review", topic "Review"), no diagram, then ONE short check question on one of these topics. Ask one question at a time, mixing the topics; mark each answer as usual. After three answers, use the check-in choice with options ["Review more", "Back to learning"].`);
+    }
+    if (s.request === 'drawing') {
+      const d = this.app.drawingInfo || {};
+      out.push(`DRAWING FEEDBACK: the attached image is the learner's own drawing of a ${d.name || 'simple picture'}, made in a step-by-step drawing lesson (level: ${d.level || 'trace'}; step score ${d.score ?? '?'}%). Do NOT output a "question" line and do NOT draw a diagram. Reply with: a score part {"type":"score","value":N,"max":10,"label":"Drawing"} that matches how it looks for their age (be generous with young children), one sentence of specific praise about something that really is good (a shape, a line, the proportions), then 1-2 short bullets, each one concrete tip to make it better next time (shape, size, proportion, smooth confident lines, where a part sits), and a warm one-line ending. No check question.`);
     }
     if (s.interrupt) out.push(`INTERRUPTION: you were in the middle of your answer when the learner wrote the attached ink on the page.
 Already written: ${s.interrupt.written || '(nothing yet)'}
@@ -471,7 +477,7 @@ Read their writing in that context and decide:
 
   ink(s, name) {
     const board = { green: '#7fd99a', orange: '#f5b25c', red: '#ff8f84', gold: '#f6d96b', purple: '#d9b8ff', grey: '#a9b5ad' };
-    const paper = { green: '#1f8a4c', orange: '#e2781c', red: '#d1352b', gold: '#e0a800', purple: '#7b3fbf', grey: '#8a857b' };
+    const paper = { green: '#1f8a4c', orange: '#e2781c', red: '#d1352b', gold: '#e0a800', purple: '#7b3fbf', grey: '#6f6a60' };
     return (s.board ? board : paper)[name];
   }
 
@@ -811,9 +817,10 @@ Read their writing in that context and decide:
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
     }
     this.app.aiStatus(null);
+    if (s.drawAfter != null) { const subj = s.drawAfter; setTimeout(() => this.app.startDrawing?.(subj), 400); return; }
     if (s.silent) return;
     if (s.choice?.length) this.app.offerChoice?.(s.choice);
-    else if (s.raw) this.app.offerFeedback?.(s.question || 'the handwritten question');
+    else if (s.raw && s.request !== 'drawing') this.app.offerFeedback?.(s.question || 'the handwritten question');
   }
 
   get paused() { return !!this.session?.paused; }
