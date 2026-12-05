@@ -424,29 +424,55 @@ async function answers() {
   const { rows, week } = await api(`answers&filter=${answerFilter}`);
   const pct = week.liked + week.disliked ? Math.round(week.liked / (week.liked + week.disliked) * 100) : null;
   const chip = (key, label) => h('button', { class: 'chip' + (answerFilter === key ? ' active' : ''), onclick: () => { answerFilter = key; render(); } }, label);
+  // Conversations: one learner's questions in one notebook, close together in time, oldest first.
+  const threads = [];
+  for (const r of [...rows].reverse()) {
+    const t = threads.findLast(x => x.user === r.user_id && x.nb === r.notebook_id && new Date(r.at) - new Date(x.last) < 3 * 3600e3);
+    if (t) { t.turns.push(r); t.last = r.at; } else threads.push({ user: r.user_id, nb: r.notebook_id, email: r.profiles?.email || '', first: r.at, last: r.at, turns: [r] });
+  }
+  threads.reverse();
+  const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); e.target._load?.(); } }), { rootMargin: '300px' });
   $('#a-body').replaceChildren(
     h('h2', {}, 'Answers'),
-    h('p', { class: 'lead' }, 'What learners ask and what Inkwell answered, with their 👍/👎 and repeats. A question asked again soon after a similar one is a sign the first answer didn\'t work. Learners\' questions are private: let learners and parents know admins can see them.'),
+    h('p', { class: 'lead' }, 'Each learner\'s lessons as they happened: what they asked, and the page Inkwell wrote back (with its diagram), then their next question. 👍/👎 and questions asked again show how well each answer worked. Learners\' questions are private: let learners and parents know admins can see them.'),
     h('div', { class: 'dash-tiles', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } },
       tile('Answers, last 7 days', n(week.answers)), tile('Liked', pct == null ? '–' : `${pct}%`, `${week.liked} 👍 · ${week.disliked} 👎`),
       tile('Disliked', n(week.disliked), 'need a look'), tile('Asked again', n(week.repeated), 'questions repeated soon after')),
     week.topRepeated?.length ? h('div', { class: 'card' }, h('h3', {}, 'Most repeated topics this week'),
       h('div', { class: 'm-meta' }, ...week.topRepeated.map(([t, c]) => h('span', { class: 'chip-soft' }, `${t} · asked again ${c}×`)))) : null,
     h('div', { class: 'a-row' }, chip('all', 'All'), chip('disliked', '👎 Disliked'), chip('liked', '👍 Liked'), chip('repeated', '🔁 Asked again')),
-    rows.length ? h('div', { class: 'ans-list' }, ...rows.map(answerCard)) : h('div', { class: 'a-empty' }, answerFilter === 'all' ? 'No answers yet. They appear here as learners ask questions.' : 'Nothing here yet.'));
+    threads.length ? h('div', { class: 'ans-list' }, ...threads.map(t => threadCard(t, seen))) : h('div', { class: 'a-empty' }, answerFilter === 'all' ? 'No lessons yet. They appear here as learners ask questions.' : 'Nothing here yet.'));
 }
-function answerCard(r) {
-  const body = h('div', { class: 'ans-text' }, String(r.response || '').slice(0, 4000));
-  const more = String(r.response || '').length > 420 ? h('button', { class: 'btn sm ghost', onclick: e => { body.classList.toggle('open'); e.currentTarget.textContent = body.classList.contains('open') ? 'Show less' : 'Show all'; } }, 'Show all') : null;
-  return h('article', { class: 'ans-card' + (r.rating === -1 ? ' bad' : '') },
-    h('div', { class: 'ans-head' },
-      h('b', {}, r.question || '(question)'),
-      h('span', { class: 'hint' }, `${loginName(r.profiles?.email || '')} · ${fmtDate(new Date(r.at).getTime())}${r.topic ? ` · ${r.topic}` : ''}${r.kind !== 'lesson' ? ` · ${{ answer: 'answer to Your turn', hint: 'hint', drawing: 'drawing feedback', review: 'review' }[r.kind] || r.kind}` : ''}`)),
-    h('div', { class: 'm-meta' },
-      r.rating === 1 ? h('span', { class: 'pill-status on' }, '👍 Liked') : r.rating === -1 ? h('span', { class: 'pill-status bad' }, `👎 ${r.rating_note || 'Disliked'}`) : null,
-      r.repeats ? h('span', { class: 'pill-status bad' }, `🔁 asked again ${r.repeats}×`) : r.repeat_of ? h('span', { class: 'chip-soft' }, '🔁 a repeat') : null,
-      ...(r.pictures || []).map(p => h('span', { class: 'chip-soft' }, p))),
-    body, more);
+const KIND_ASK = { lesson: 'Asked', answer: 'Answered the "Your turn" question', hint: 'Asked for a hint', drawing: 'Asked about their drawing', review: 'Daily review' };
+function threadCard(t, seen) {
+  const when = d => new Date(d).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const bad = t.turns.some(r => r.rating === -1 || r.repeats);
+  return h('article', { class: 'ans-thread' + (bad ? ' bad' : '') },
+    h('div', { class: 'ans-head' }, h('b', {}, t.turns[0].topic || t.turns[0].question || 'Lesson'),
+      h('span', { class: 'hint' }, `${loginName(t.email)} · ${when(t.first)}${t.turns.length > 1 ? ` · ${t.turns.length} questions` : ''}`)),
+    ...t.turns.map(r => turnView(r, seen)));
+}
+function turnView(r, seen) {
+  const pages = h('div', { class: 'ans-pages' }, h('span', { class: 'hint' }, 'Loading the page…'));
+  pages._load = async () => {
+    try {
+      const { snapshots } = await api(`answer_pages&id=${r.id}`);
+      pages.replaceChildren(...(snapshots.length ? snapshots.map(src => h('img', { src, alt: 'The page Inkwell wrote', loading: 'lazy' })) : [h('span', { class: 'hint' }, 'No picture of this page (answered before pictures were kept).')]));
+    } catch { pages.replaceChildren(h('span', { class: 'hint' }, 'Could not load the page.')); }
+  };
+  seen.observe(pages);
+  const text = h('div', { class: 'ans-text open hidden' }, String(r.response || ''));
+  return h('div', { class: 'ans-turn' },
+    h('div', { class: 'ans-q' }, h('small', {}, KIND_ASK[r.kind] || 'Asked'), h('b', {}, r.question || '(question)')),
+    h('div', { class: 'ans-a' },
+      h('small', {}, `Inkwell answered · ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`),
+      pages,
+      h('div', { class: 'm-meta' },
+        r.rating === 1 ? h('span', { class: 'pill-status on' }, '👍 Liked') : r.rating === -1 ? h('span', { class: 'pill-status bad' }, `👎 ${r.rating_note || 'Disliked'}`) : null,
+        r.repeats ? h('span', { class: 'pill-status bad' }, `🔁 asked again ${r.repeats}×`) : r.repeat_of ? h('span', { class: 'chip-soft' }, '🔁 a repeat') : null,
+        ...(r.labels || []).map(p => h('span', { class: 'chip-soft' }, p)),
+        r.response ? h('button', { class: 'btn sm ghost', onclick: e => { text.classList.toggle('hidden'); e.currentTarget.textContent = text.classList.contains('hidden') ? 'Show as text' : 'Hide text'; } }, 'Show as text') : null),
+      text));
 }
 
 // ---------------------------------------------------------------- reports

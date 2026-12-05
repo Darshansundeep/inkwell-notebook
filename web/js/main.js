@@ -415,19 +415,24 @@ app.realDiagram = async (query, want = []) => {
 
 // Every answer is kept for the admin's Answers view; the learner can rate it 👍/👎 (and say why for 👎).
 let rated = null;
+function answerParts(raw) { const out = []; const p = new PartParser(x => out.push(x)); p.push(String(raw || '')); p.end(); return out; }
 function plainAnswer(raw) {
-  const out = []; const p = new PartParser(x => out.push(x));
-  p.push(String(raw || '')); p.end();
+  const out = answerParts(raw).filter(x => !/^(question|memory)$/i.test(String(x.type || '')));
   return out.map(x => { const t = String(x.type || '').toLowerCase(), text = String(x.text || x.title || x.question || '').trim();
     if (!text) return /diagram/.test(t) ? `[picture: ${x.scene || x.kind || 'diagram'}]` : '';
     return t === 'check' || t === 'quiz' ? `Your turn: ${text}` : /heading|title|section/.test(t) ? `# ${text}` : text; }).filter(Boolean).join('\n');
 }
-app.logAnswer = async ({ question, raw, pictures, kind }) => {
+app.logAnswer = async ({ question, raw, pictures, kind, pages = [] }) => {
   if (!account.hosted || !app.nb) return;
   const L = app.lesson() || {};
+  // A handwritten question: the AI's reading of it (the first line of its answer).
+  if (!question) question = String(answerParts(raw).find(x => /^question$/i.test(String(x.type || '')))?.text || '').trim() || '(handwritten question)';
+  // What the learner saw: a small picture of each page of the answer (their writing, the diagram, the text).
+  const snapshots = [];
+  for (const pg of pages.slice(0, 2)) { try { if (pg?.strokes?.length) snapshots.push(imageOnce(renderPage(pg, 620), 'image/jpeg', 0.7)); } catch { /* skip */ } }
   try {
     const r = await fetch('/api/answers', { method: 'POST', headers: { authorization: `Bearer ${await account.token()}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ question, response: plainAnswer(raw), topic: L.topic || '', subject: L.subject || '', kind, pictures, notebookId: app.nb.id }) });
+      body: JSON.stringify({ question, response: plainAnswer(raw), topic: L.topic || '', subject: L.subject || '', kind, pictures, snapshots, notebookId: app.nb.id }) });
     const j = await r.json().catch(() => ({}));
     if (j.id && (kind === 'lesson' || kind === 'answer')) showRateBar(j.id);
   } catch { /* offline: not logged */ }

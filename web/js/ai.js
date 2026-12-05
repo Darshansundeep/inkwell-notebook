@@ -1148,7 +1148,7 @@ Read their writing in that context and decide:
     if (s.raw && !s.resume) {
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
       // Kept for the admin's Answers view (with the learner's 👍/👎 and repeats).
-      if (!s.silent || s.request === 'hint') this.app.logAnswer?.({ question: s.question || '(handwritten question)', raw: s.raw, pictures: s.pics || [],
+      if (!s.silent || s.request === 'hint') this.app.logAnswer?.({ question: s.question || '', raw: s.raw, pictures: s.pics || [], pages: [...new Set([s.inkPage, s.page].filter(Boolean))],
         kind: s.request === 'hint' ? 'hint' : s.request === 'drawing' ? 'drawing' : s.request === 'review' ? 'review' : s.answering ? 'answer' : 'lesson' });
     }
     this.app.aiStatus(null);

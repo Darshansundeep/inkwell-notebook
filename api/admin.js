@@ -80,13 +80,17 @@ export const GET = handle(async request => {
     const where = [f === 'disliked' && 'rating=eq.-1', f === 'liked' && 'rating=eq.1', f === 'repeated' && 'repeats=gt.0', who && `user_id=eq.${q(who)}`].filter(Boolean).join('&');
     const week = new Date(Date.now() - 7 * 864e5).toISOString();
     const [rows, recent] = await Promise.all([
-      db(`answer_log?${where ? where + '&' : ''}select=id,at,kind,question,topic,subject,response,pictures,rating,rating_note,repeats,repeat_of,user_id,profiles(email)&order=at.desc&limit=150`),
+      db(`answer_log?${where ? where + '&' : ''}select=id,at,kind,notebook_id,question,topic,subject,response,labels:pictures->labels,rating,rating_note,repeats,repeat_of,user_id,profiles(email)&order=at.desc&limit=200`),
       db(`answer_log?at=gte.${q(week)}&select=rating,repeats,repeat_of,topic,kind&limit=20000`).catch(() => []),
     ]);
     const lessons = recent.filter(r => r.kind === 'lesson'), topics = {};
     for (const r of lessons) if (r.repeats > 0 && r.topic) topics[r.topic] = (topics[r.topic] || 0) + r.repeats;
     return json({ rows, week: { answers: recent.length, liked: recent.filter(r => r.rating === 1).length, disliked: recent.filter(r => r.rating === -1).length,
       repeated: lessons.filter(r => r.repeat_of).length, topRepeated: Object.entries(topics).sort((a, b) => b[1] - a[1]).slice(0, 8) } });
+  }
+  if (action === 'answer_pages') {
+    const [row] = await db(`answer_log?id=eq.${q(new URL(request.url).searchParams.get('id'))}&select=snapshots:pictures->snapshots`);
+    return json({ snapshots: Array.isArray(row?.snapshots) ? row.snapshots : [] });
   }
   if (action === 'drawings') return json(await db('drawings?select=key,name,status,uses,created_at,profiles(email)&order=status.desc,created_at.desc&limit=200').catch(() => []));
   if (action === 'gaps') return json(await db('visual_gaps?status=eq.open&select=*&order=count.desc,last_at.desc&limit=60').catch(() => []));
