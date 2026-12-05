@@ -2,10 +2,16 @@
 // notebooks: { id, title, template, pageIds[], created, updated, cover }
 // pages:     { id, notebookId, template, strokes[], chat[], thumb }
 
-let dbp = null;
+let dbp = null, dbName = 'inkwell';
+// Each signed-in learner on a shared device has their own database, so nobody sees anyone else's notebooks.
+export function useDatabase(name) {
+  if (name === dbName) return;
+  if (dbp) dbp.then(d => d.close()).catch(() => {});
+  dbp = null; dbName = name;
+}
 function db() {
   return dbp ||= new Promise((resolve, reject) => {
-    const r = indexedDB.open('inkwell', 3);
+    const r = indexedDB.open(dbName, 3);
     r.onupgradeneeded = e => {
       const d = r.result;
       if (e.oldVersion < 1) {

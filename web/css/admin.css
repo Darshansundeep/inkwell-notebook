@@ -78,3 +78,6 @@ code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 .a-table-wrap .a-table { min-width: 980px; }
 .mem-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
 .mem-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--line, #e6e2da); border-radius: 10px; font-size: 14px; }
+
+/* admin on phones: the later desktop column rule must not win over the narrow-screen one */
+@media (max-width: 900px) { #a-main { grid-template-columns: minmax(0, 1fr); } }

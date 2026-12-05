@@ -113,16 +113,23 @@ export class MagicWriter {
 
     const provider = this.app.currentProvider();
     const parts = given ? [...given] : [];
-    if (given && !resume) s.raw = given.map(x => JSON.stringify(x)).join('\n');
+    if (given) { if (!resume) s.raw = given.map(x => JSON.stringify(x)).join('\n'); } // given parts are written as they are, never sent to the model
     else try {
       if (!provider) throw new Error('Add an AI model first: tap the gear icon, then "Add model".');
       const parser = new PartParser(part => parts.push(part));
-      for await (const d of streamText(provider, { question, image, history: this.app.conversation(), system: SYSTEM_PROMPT + learnerContext() + this.lessonContext() + this.requestContext(s) + space }, s.ctrl.signal)) parser.push(d);
+      // A model that stops responding must not leave "Thinking" on screen forever.
+      let heard = false;
+      const watchdog = () => { clearTimeout(s.watchdog); s.watchdog = setTimeout(() => { s.timedOut = true; s.ctrl.abort(); }, heard ? 45000 : 60000); };
+      watchdog();
+      for await (const d of streamText(provider, { question, image, history: this.app.conversation(), system: SYSTEM_PROMPT + learnerContext() + this.lessonContext() + this.requestContext(s) + space }, s.ctrl.signal)) { heard = true; watchdog(); parser.push(d); }
+      clearTimeout(s.watchdog);
       parser.end();
       s.raw = parser.raw;
       if (!parts.length) this.app.toast('The model returned an empty answer.');
     } catch (e) {
-      if (!s.ctrl.signal.aborted) this.app.toast(provider ? explainFetchError(provider, e) : e.message, 9000);
+      clearTimeout(s.watchdog);
+      if (s.timedOut) this.app.toast('The AI is taking too long to answer. Please try again in a moment.', 8000);
+      else if (!s.ctrl.signal.aborted) this.app.toast(provider ? explainFetchError(provider, e) : e.message, 9000);
     }
     if (this.session !== s) return; // stopped while thinking
 
@@ -153,7 +160,8 @@ export class MagicWriter {
           const old = sec.parts.find(p => isDiagram(p));
           const text = sec.parts.filter(p => /heading|title|section|text|bullet|step/i.test(p.type || '')).map(p => p.text || p.title || '').join(' ').slice(0, 900);
           let d = null;
-          try { d = await this.visualFor(provider, { topic: sec.title || s.question, text, labels: old?.labels, real: old && old.search }, s, renders); } catch { /* text still follows */ }
+          const fbSec = sec.parts.some(p => /^(feedback|verdict)$/i.test(String(p.type || '')));
+          try { d = await this.visualFor(provider, { topic: sec.title || (fbSec ? this.app.lesson()?.topic || this.app.lesson()?.check : '') || s.question, text, labels: old?.labels, real: old && old.search }, s, renders); } catch { /* text still follows */ }
           if (!d) return;
           if (old) { for (const k of Object.keys(old)) delete old[k]; Object.assign(old, d); }
           else parts.splice(parts.indexOf(sec.parts.find(p => /heading|title|section/i.test(p.type || '')) || sec.parts[0]) + 1, 0, d);
@@ -362,11 +370,12 @@ Read their writing in that context and decide:
       const fresh = forceFresh || (!pageEmpty && startY != null && startY > base.top + (BOTTOM - base.top) * 0.6);
       return search(fresh ? null : startY, fresh, 0.8) || this.plan(s, parts, { k: phoneK * 0.8, y0: fresh ? null : startY, fresh, base, flow: true });
     }
-    // 1) below the question, shrinking a little if needed; 2) otherwise a fresh page.
-    if (forceFresh) return search(null, true, 0.4) || this.plan(s, parts, { k: phoneK * 0.4, y0: null, fresh: true, base });
-    return search(startY, false, pageEmpty ? 0.4 : 0.75)
-      || (!pageEmpty && search(null, true, 0.4))
-      || this.plan(s, parts, { k: phoneK * 0.4, y0: null, fresh: !pageEmpty, base });
+    // 1) below the question, shrinking a little if needed; 2) a fresh page; 3) a long answer keeps a
+    // readable size and continues onto the next page rather than shrinking until it can't be read.
+    if (forceFresh) return search(null, true, 0.7) || this.plan(s, parts, { k: phoneK * 0.8, y0: null, fresh: true, base, flow: true });
+    return search(startY, false, pageEmpty ? 0.7 : 0.75)
+      || (!pageEmpty && search(null, true, 0.7))
+      || this.plan(s, parts, { k: phoneK * 0.8, y0: pageEmpty ? startY : null, fresh: !pageEmpty, base, flow: true });
   }
 
   // ---------------------------------------------------------------- layout
@@ -844,6 +853,15 @@ Read their writing in that context and decide:
 
   get paused() { return !!this.session?.paused; }
 
+  // The lesson state records a "Your turn" question (or a check-in choice) as soon as the answer is
+  // planned. If the answer stops before that part is written, forget it again.
+  forgetUnwritten(s) {
+    const pending = s.queue.some(x => x.type === 'part' && /^(check|quiz|choice)$/i.test(String(x.part?.type || '')));
+    if (!pending) return;
+    const L = this.app.lesson();
+    if (L && (L.awaiting || L.awaitingChoice)) this.app.setLesson({ ...L, awaiting: false, check: '', awaitingChoice: false });
+  }
+
   // The learner started writing: finish the sentence (or diagram) being written, then hold the pen.
   holdForLearner() {
     const s = this.session;
@@ -887,6 +905,7 @@ Read their writing in that context and decide:
   stop() {
     const s = this.session;
     if (!s) return;
+    this.forgetUnwritten(s);
     s.ctrl.abort();
     s.queue.length = 0; s.cur = null; s.done = true;
     window.speechSynthesis?.cancel();

@@ -49,17 +49,25 @@ export const POST = handle(async request => {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address.');
     if (password.length < 8) throw new HttpError(400, 'Use a password of at least 8 characters.');
     const isAdmin = adminEmails().includes(email);
+    let inviteCode = null;
     if (!isAdmin) {
       const s = await getSettings();
       if (!s.signup_open) {
         if (!code) throw new HttpError(400, 'Inkwell is in a private beta. Enter your invite code.');
-        if (!(await rpc('use_invite', { p_code: code }))) throw new HttpError(400, 'That invite code is not valid or has been used up.');
+        // Check the code first (any letter case); it is only used up once the account really exists.
+        const [inv] = await db(`invites?code=ilike.${q(code.replace(/[%_*]/g, ''))}&select=code,uses,max_uses,expires_at`);
+        if (!inv || inv.uses >= inv.max_uses || (inv.expires_at && new Date(inv.expires_at) < new Date())) throw new HttpError(400, 'That invite code is not valid or has been used up.');
+        inviteCode = inv.code;
       }
     }
     let user;
     try { user = await authApi('admin/users', { admin: true, body: { email, password, email_confirm: true } }); }
     catch (e) { throw new HttpError(400, /already|registered|exists/i.test(e.message) ? 'An account with this email already exists. Please sign in.' : e.message); }
-    await db('profiles', { method: 'POST', body: { id: user.id, email, role: isAdmin ? 'admin' : 'user', invite_code: code || null } });
+    if (inviteCode && !(await rpc('use_invite', { p_code: inviteCode }))) {
+      await authApi(`admin/users/${user.id}`, { method: 'DELETE', admin: true }).catch(() => {}); // the last use went to someone else a moment ago
+      throw new HttpError(400, 'That invite code has just been used up. Please ask for a new one.');
+    }
+    await db('profiles', { method: 'POST', body: { id: user.id, email, role: isAdmin ? 'admin' : 'user', invite_code: inviteCode || null } });
     const s = await authApi('token?grant_type=password', { body: { email, password } });
     return json(session(s));
   }

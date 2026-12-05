@@ -12,12 +12,17 @@ export const POST = handle(async request => {
   const kind = request.headers.get('x-inkwell-kind') === 'helper' ? 'helper' : 'answer';
   const [quota, used] = await Promise.all([quotaFor(profile), usedToday(profile.id, kind)]);
   if (kind === 'answer' && used >= quota) throw new HttpError(429, `You've used all ${quota} answer${quota === 1 ? '' : 's'} for today. Come back tomorrow for more!`);
-  if (kind === 'helper' && used >= quota * 3 + 10) throw new HttpError(429, 'Too many requests today. Please try again tomorrow.');
+  if (kind === 'helper' && used >= quota + 5) throw new HttpError(429, 'Too many requests today. Please try again tomorrow.');
 
   const body = await readJSON(request);
   if (!Array.isArray(body.messages) || !body.messages.length) throw new HttpError(400, 'No messages.');
   if (JSON.stringify(body).length > 6e6) throw new HttpError(413, 'That request is too large.');
   const hasImage = JSON.stringify(body.messages).includes('"image_url"');
+  // Helper requests are small background jobs (a backup drawing, tidying notes): never a full lesson.
+  if (kind === 'helper') {
+    if (hasImage) throw new HttpError(400, 'Helper requests cannot include images.');
+    body.max_tokens = Math.min(+body.max_tokens || 2500, 2500);
+  }
 
   const providers = await db('providers?active=eq.true&order=priority.asc,created_at.asc&select=*');
   const candidates = providers.filter(p => !hasImage || p.vision);
@@ -93,7 +98,7 @@ function streamBack(p, upstream, profile, kind = 'answer') {
   const stream = new ReadableStream({
     async start(controller) {
       const reader = upstream.body.getReader();
-      let buf = '', ok = true;
+      let buf = '', ok = true, chars = 0;
       try {
         for (;;) {
           const { value, done } = await reader.read();
@@ -112,11 +117,12 @@ function streamBack(p, upstream, profile, kind = 'answer') {
                 const u = j.message?.usage || {};
                 usage.input = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
               } else if (j.type === 'message_delta' && j.usage) usage.output = j.usage.output_tokens || usage.output;
-              else if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') send(controller, { choices: [{ index: 0, delta: { content: j.delta.text } }] });
+              else if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') { chars += j.delta.text.length; send(controller, { choices: [{ index: 0, delta: { content: j.delta.text } }] }); }
               else if (j.type === 'error') { ok = false; send(controller, { error: { message: j.error?.message || 'Model error' } }); }
             } else {
               if (j.usage) { usage.input = j.usage.prompt_tokens || usage.input; usage.output = j.usage.completion_tokens || usage.output; }
               if (j.error) ok = false;
+              for (const c of j.choices || []) chars += (c.delta?.content || '').length;
               if (j.choices?.length || j.error) send(controller, j);
             }
           }
@@ -126,6 +132,7 @@ function streamBack(p, upstream, profile, kind = 'answer') {
         send(controller, { error: { message: 'The answer was interrupted. Please try again.' } });
       }
       send(controller, '[DONE]');
+      if (!chars) ok = false; // an empty reply does not use up an answer
       // Record usage before the function finishes.
       const cost = (usage.input * (+p.price_in || 0) + usage.output * (+p.price_out || 0)) / 1e6;
       try {

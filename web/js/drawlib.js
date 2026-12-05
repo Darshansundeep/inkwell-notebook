@@ -150,9 +150,10 @@ export const SUBJECTS = [
   ] },
 ];
 
+// Whole words only: "carrot" is not "car", "street" is not "tree".
 export const findSubject = text => {
   const t = String(text || '').toLowerCase();
-  return SUBJECTS.find(s => t.includes(s.id) || t.includes(s.name.toLowerCase())) || null;
+  return SUBJECTS.find(s => new RegExp(`\\b(${s.id}|${s.name.toLowerCase()})(s|es)?\\b`).test(t)) || null;
 };
 
 // A small SVG picture of a finished subject (for the picker).

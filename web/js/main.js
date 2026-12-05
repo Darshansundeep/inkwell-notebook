@@ -12,7 +12,7 @@ import { learnlog, summary, fmtDuration, dayKey, learnerDigest } from './learnlo
 import { findDiagram } from './realdiagram.js';
 import { DrawLesson } from './drawlesson.js';
 import { SUBJECTS, thumbSVG, findSubject } from './drawlib.js';
-import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds, inkLines } from './ink.js';
+import { COLORS, SIZES, PAGE_W, PAPER, drawTemplate, renderPage, strokesImage, unionBounds, inkLines, isDark } from './ink.js';
 
 const TEMPLATES = [
   ['lined', 'Ruled', 'Everyday notes'], ['blank', 'Plain', 'Draw freely'], ['fourline', '4-line', 'Handwriting practice'],
@@ -421,6 +421,16 @@ function setTool(tool) {
   $('#ink-btn').previousElementSibling.classList.toggle('hidden', !pref);
   if (pref) $('#ink-dot').style.background = pref.color;
   if (!$('#ink-pop').classList.contains('hidden')) renderInkPop();
+  fitPenToPaper();
+}
+// On the chalkboard a dark pen would be invisible: write in chalk there, and go back to the chosen colour elsewhere.
+const CHALK = '#f4f1e6';
+function fitPenToPaper() {
+  const pref = app.toolPrefs?.[editor.tool];
+  if (!pref) return;
+  const board = editor.page?.template === 'board';
+  editor.color = board && isDark(pref.color) ? CHALK : pref.color;
+  $('#ink-dot').style.background = editor.color;
 }
 function savePrefs() { localStorage.setItem('inkwell.tools', JSON.stringify(app.toolPrefs)); }
 
@@ -465,6 +475,7 @@ $('#ink-btn').onclick = () => { if (openPop($('#ink-pop'), $('#ink-btn'))) rende
 
 // ---- paper
 function updatePaperBtn() {
+  fitPenToPaper();
   const t = editor.page?.template || 'lined';
   $('#paper-name').textContent = tplName(t);
   $('#paper-icon').replaceChildren(tplPreview(t, 26, 34));
@@ -1086,10 +1097,10 @@ app.celebrate = () => {
 
 // ---------------------------------------------------------------- pop-up card (fades away by itself)
 
-let popTimer = null;
+let popTimer = null, popHideTimer = null;
 function showPop({ title, big, sub, meter, text, actions = [], ttl = 9000 }) {
   const c = $('#pop-card');
-  clearTimeout(popTimer);
+  clearTimeout(popTimer); clearTimeout(popHideTimer); // a card closing just now must not hide this new one
   c.classList.remove('fading', 'hidden');
   c.replaceChildren(...[
     h('h4', {}, title),
@@ -1104,7 +1115,8 @@ function showPop({ title, big, sub, meter, text, actions = [], ttl = 9000 }) {
 function hidePop(fast) {
   const c = $('#pop-card');
   c.classList.add('fading');
-  setTimeout(() => c.classList.add('hidden'), fast ? 300 : 900);
+  clearTimeout(popHideTimer);
+  popHideTimer = setTimeout(() => c.classList.add('hidden'), fast ? 300 : 900);
 }
 
 // ---------------------------------------------------------------- session timer & breaks
@@ -1582,10 +1594,11 @@ async function renderHome() {
 app.newPlainPage = async () => {
   if (!app.nb) return null;
   const cur = editor.page;
-  if (cur && !cur.strokes.length) { editor.setTemplate('plain'); return cur; }
+  if (cur && !cur.strokes.length) { editor.setTemplate('blank'); updatePaperBtn(); return cur; }
   const at = app.pageIdx + 1;
-  await insertPage(at, 'plain');
+  await insertPage(at, 'blank');
   await goToPage(at);
+  updatePaperBtn();
   return editor.page;
 };
 app.drawMode = on => {
@@ -1598,7 +1611,7 @@ async function ensureNotebook() {
   const nbs = await store.listNotebooks();
   const last = nbs.find(n => n.id === localStorage.getItem('inkwell.last')) || nbs[0];
   if (last) await openNotebook(last.id);
-  else { await createNotebook('My notebook', 'plain'); const n = (await store.listNotebooks())[0]; if (n) await openNotebook(n.id); }
+  else { await createNotebook('My notebook', 'blank'); const n = (await store.listNotebooks())[0]; if (n) await openNotebook(n.id); }
 }
 function openDrawPicker(message) {
   const dlg = $('#draw-dlg');

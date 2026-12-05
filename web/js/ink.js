@@ -217,7 +217,11 @@ export function inkLines(strokes) {
 
 // PNG of some strokes on the page's background colour, for vision models.
 // With several lines of working, each line is numbered on the left so the model can refer to it.
+const isDark = c => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '')); if (!m) return false; const n = parseInt(m[1], 16); return ((n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11) < 90; };
+export { isDark };
 export function strokesImage(strokes, template, maxSide = 1100, lines = []) {
+  // On the chalkboard, dark ink would be invisible to the AI reading the picture: show it as chalk.
+  if (template === 'board') strokes = strokes.map(s => isDark(s.color) ? { ...s, color: '#f4f1e6' } : s);
   const [x0, y0, x1, y1] = unionBounds(strokes);
   const numbered = lines.length > 1;
   const pad = 24, left = numbered ? 70 : pad, w = x1 - x0 + pad + left, h = y1 - y0 + pad * 2;

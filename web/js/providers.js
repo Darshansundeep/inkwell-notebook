@@ -219,6 +219,19 @@ export function streamText(p, req, signal) {
 }
 
 // Turns streamed text into answer parts. Tolerates code fences, <think> blocks and plain prose.
+// Parse one JSON-Lines part, repairing the usual model slips (missing closing braces, trailing commas,
+// single quotes). If it still can't be parsed, keep just its text, if it has any.
+function parsePartLine(l) {
+  const tries = [l, l.replace(/,\s*([}\]])/g, '$1'), l + '}', l + '"}', l + ']}', l.replace(/'/g, '"')];
+  for (const t of tries) {
+    try { const p = JSON.parse(t.startsWith('{') ? t : '{' + t); if (p && typeof p === 'object' && typeof p.type === 'string') return p; } catch { /* next */ }
+  }
+  const type = (l.match(/"type"\s*:\s*"([a-z_]+)"/i) || [])[1] || 'text';
+  const text = (l.match(/"(?:text|title|question)"\s*:\s*"((?:[^"\\]|\\.)*)/) || [])[1];
+  if (!text || /^(diagram|memory|draw|continue)$/i.test(type)) return null;
+  return { type: /^(heading|title|bullet|step|check|hint|feedback|section)$/i.test(type) ? type : 'text', text: text.replace(/\\n/g, ' ').replace(/\\"/g, '"') };
+}
+
 export class PartParser {
   constructor(emit) { this.emit = emit; this.buf = ''; this.raw = ''; this.inThink = false; this.count = 0; }
   push(t) {
@@ -233,11 +246,10 @@ export class PartParser {
     if (l.includes('<think>')) { if (!l.includes('</think>')) { this.inThink = true; return; } l = l.replace(/<think>.*<\/think>/s, '').trim(); }
     if (!l || /^```/.test(l) || l === '[' || l === ']') return;
     l = l.replace(/,$/, '');
-    if (l.startsWith('{')) {
-      try {
-        const part = JSON.parse(l);
-        if (part && typeof part.type === 'string') { this.count++; this.emit(part); return; }
-      } catch { /* treat as prose */ }
+    if (l.startsWith('{') || /^"?type"?\s*:/.test(l)) {
+      const part = parsePartLine(l);
+      if (part) { this.count++; this.emit(part); }
+      return; // a broken JSON line is never written out as raw text
     }
     const heading = /^#{1,6}\s+/.test(l), bullet = /^([-*+]|\d+[.)])\s+/.test(l);
     const text = l.replace(/^#{1,6}\s+/, '').replace(/^([-*+]|\d+[.)])\s+/, '').replace(/\*\*|__|`/g, '');

@@ -776,3 +776,10 @@ button.home-card:hover { box-shadow: 0 10px 24px rgba(28, 24, 16, .08); transfor
 .ld-more { text-align: center; color: var(--ld-muted); font-size: 17px; margin: 30px 0 0; }
 @media (max-width: 980px) { .ld-why-grid { grid-template-columns: 1fr; gap: 26px; } .ld-subjects { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 600px) { .ld-why { padding: 64px 18px; margin-top: 72px; } .ld-subjects { grid-template-columns: 1fr; } }
+
+/* phones: library header wraps instead of pushing buttons off screen; "How was that?" sits at the top, clear of the hint button */
+@media (max-width: 600px) {
+  .lib-head { flex-wrap: wrap; row-gap: 10px; }
+  .lib-head > .btn, .lib-head > a.btn { padding: 8px 12px; font-size: 14px; }
+  #feedback.feedback { top: calc(var(--tb-h) + var(--safe-top) + 10px); bottom: auto; left: 50%; transform: translateX(-50%); }
+}

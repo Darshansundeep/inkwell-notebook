@@ -2,11 +2,14 @@
 // follow the learner to every device. Changes are kept on the device first and sent a few seconds later
 // (and retried when the connection comes back). Self-hosted copies don't use this.
 import { account } from './account.js';
-import { store } from './store.js';
+import { store, useDatabase } from './store.js';
 import { profile, memories, changed } from './profile.js';
 import { learnlog } from './learnlog.js';
 
 const PEND = 'inkwell.sync.pending', OWNER = 'inkwell.sync.owner';
+// Everything on this device that belongs to one learner (device settings like pen and writing speed stay shared).
+const USER_KEYS = ['inkwell.profile', 'inkwell.memories', 'inkwell.memories.deleted', 'inkwell.time', 'inkwell.stars', 'inkwell.sync.pending',
+  'inkwell.fbCount', 'inkwell.goal', 'inkwell.goalDays', 'inkwell.last', 'inkwell.reviewOffered', 'inkwell.reviews', 'inkwell.pin', 'inkwell.tour'];
 const TKEY = 'inkwell.time', SKEY = 'inkwell.stars', PKEY = 'inkwell.profile', MKEY = 'inkwell.memories', DKEY = 'inkwell.memories.deleted';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
@@ -51,11 +54,22 @@ export const sync = {
     if (!account.hosted || !userId) return;
     const owner = localStorage.getItem(OWNER);
     if (active && owner === userId) return this.refresh();
-    if (owner && owner !== userId) {
-      for (const k of [PKEY, MKEY, DKEY, TKEY, SKEY, PEND]) localStorage.removeItem(k);
-      await store.clearLog?.().catch(() => {});
+    if (owner !== userId) {
+      // Put the previous learner's things aside (kept on this device for when they sign in again)
+      // and bring back this learner's, if they have used this device before.
+      if (owner) {
+        const bundle = {};
+        for (const k of USER_KEYS) { const v = localStorage.getItem(k); if (v != null) bundle[k] = v; localStorage.removeItem(k); }
+        write('inkwell.user.' + owner, bundle);
+      }
+      const mine = read('inkwell.user.' + userId, null);
+      if (mine) { for (const [k, v] of Object.entries(mine)) localStorage.setItem(k, v); localStorage.removeItem('inkwell.user.' + userId); }
+      localStorage.setItem(OWNER, userId);
     }
-    localStorage.setItem(OWNER, userId);
+    // Notebooks and pages: one database per learner. The first learner keeps the original one.
+    const dbs = read('inkwell.sync.dbs', {});
+    if (!dbs[userId]) { dbs[userId] = Object.values(dbs).includes('inkwell') ? 'inkwell-' + userId : 'inkwell'; write('inkwell.sync.dbs', dbs); }
+    useDatabase(dbs[userId]);
     active = true;
     try {
       const { state, log } = await api('GET');

@@ -165,18 +165,28 @@ export class DrawLesson {
 
   // ---------------------------------------------------------------- scoring
 
+  // The learner's lines as evenly spaced points along every stroke (so long straight lines count fully),
+  // plus the total length of ink drawn.
   learnerPoints(since) {
-    const pts = [];
+    const pts = []; let len = 0;
     for (const s of this.L.page.strokes) {
       if (s.ai || !(s.t > since) || s.tool === 'eraser') continue;
-      for (let i = 0; i < s.pts.length; i += 3) pts.push(s.pts[i], s.pts[i + 1]);
+      const flat = [];
+      for (let i = 0; i < s.pts.length; i += 3) flat.push(s.pts[i], s.pts[i + 1]);
+      for (let i = 2; i < flat.length; i += 2) len += Math.hypot(flat[i] - flat[i - 2], flat[i + 1] - flat[i - 1]);
+      const even = flat.length >= 4 ? sample(flat, 4) : flat;
+      for (const v of even) pts.push(v);
     }
+    pts.inkLen = len;
     return pts;
   }
   // How well the learner's lines (L) follow the example (G): coverage of the example, and how much of
   // what they drew lies near it. With normalise, both are scaled to the same box first.
-  score(G, Lp, tol, normalise) {
+  score(G, Lp, tol, normalise, gLen = 0) {
     if (Lp.length < 4) return null;
+    const inkLen = Lp.inkLen || 0, side = P => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let i = 0; i < P.length; i += 2) { a = Math.min(a, P[i]); c = Math.max(c, P[i]); b = Math.min(b, P[i + 1]); d = Math.max(d, P[i + 1]); } return Math.max(c - a, d - b) || 1; };
+    // How much more ink was drawn than the example has (a scribble over everything is not a drawing).
+    const ratio = !gLen ? 1 : normalise ? (inkLen / side(Lp)) / (gLen / side(G)) : inkLen / gLen;
     if (normalise) { G = norm(G); Lp = norm(Lp); }
     const near = (a, b, t) => { const t2 = t * t; for (let j = 0; j < b.length; j += 2) { const dx = a[0] - b[j], dy = a[1] - b[j + 1]; if (dx * dx + dy * dy <= t2) return true; } return false; };
     let cov = 0, prec = 0;
@@ -185,7 +195,15 @@ export class DrawLesson {
     let nL = 0;
     for (let i = 0; i < Lp.length; i += stepL) { nL++; if (near([Lp[i], Lp[i + 1]], G, tol * 1.6)) prec++; }
     cov /= G.length / 2; prec /= nL;
-    return { score: Math.round(100 * (0.6 * cov + 0.4 * prec)), cov, prec };
+    const scribble = ratio > 2.5 ? 2.5 / ratio : 1; // far more ink than the example: scribbling over it
+    if (!normalise && ratio > 1.8) prec *= 1.8 / ratio;
+    if (normalise) {
+      // From memory there is no position to match, so judge the shapes: a scribble that covers the
+      // example by drawing far more ink than it has must not score well.
+      if (ratio > 1.8) prec *= 1.8 / ratio;
+      return { score: Math.round(100 * (0.45 * cov + 0.55 * prec) * scribble), cov, prec };
+    }
+    return { score: Math.round(100 * (0.6 * cov + 0.4 * prec) * scribble), cov, prec };
   }
 
   check() {
@@ -194,11 +212,13 @@ export class DrawLesson {
     const { subject, level, step, box } = L;
     const memory = level === 'memory';
     const shape = memory ? subject.steps.flatMap(s => s.shape) : subject.steps[step].shape;
-    const G = shape.flatMap(pl => this.toPage(pl, box.me).filter((_, i, a) => (i >> 1) % 2 === 0 || i === a.length - 1));
+    // Every other point of the example (kept as x,y pairs) is plenty for scoring.
+    const G = shape.flatMap(pl => { const q = this.toPage(pl, box.me), out = []; for (let i = 0; i < q.length; i += 4) out.push(q[i], q[i + 1]); out.push(q[q.length - 2], q[q.length - 1]); return out; });
     const Lp = this.learnerPoints(memory ? L.stepSince || L.since : L.stepSince);
-    const r = level === 'trace' ? this.score(G, Lp, 22) : level === 'copy' ? this.score(G, Lp, 46) : this.score(G, Lp, 0.09, true);
+    const gLen = shape.reduce((a, pl) => { const q = this.toPage(pl, box.me); let t = 0; for (let i = 2; i < q.length; i += 2) t += Math.hypot(q[i] - q[i - 2], q[i + 1] - q[i - 1]); return a + t; }, 0);
+    const r = level === 'trace' ? this.score(G, Lp, 22, false, gLen) : level === 'copy' ? this.score(G, Lp, 30, false, gLen) : this.score(G, Lp, 0.06, true, gLen);
     if (!r) return toast(memory ? 'Draw it on the page first, then tap Done.' : 'Draw this step first, then tap Done.');
-    const stars = r.score >= 78 ? 3 : r.score >= 55 ? 2 : 1;
+    const stars = memory ? (r.score >= 80 ? 3 : r.score >= 66 ? 2 : 1) : r.score >= 78 ? 3 : r.score >= 55 ? 2 : 1;
     const praise = stars === 3 ? ['Lovely!', 'Beautiful lines!', 'Spot on!', 'Great job!'][step % 4] : stars === 2 ? 'Good, nearly there.' : 'Good try!';
     const tip = stars === 3 ? '' : r.cov < r.prec
       ? (memory ? ' Try to include every part you saw.' : ' Try to draw the whole shape, all the way round.')
