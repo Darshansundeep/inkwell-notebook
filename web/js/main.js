@@ -390,10 +390,13 @@ function answerContinues(i) { toast(`The answer continues on page ${i + 1} →`,
 const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || settings.get('animations') === false;
 app.glow = (g, page) => {
   if (reduceMotion() || editor.page !== page) return;
-  const [x, y] = editor.pageToClient(g.x, g.y);
-  const ring = h('div', { class: 'glow-ring', style: { left: `${x}px`, top: `${y}px` } });
-  document.body.append(ring);
-  setTimeout(() => ring.remove(), 2600);
+  // The ring follows its point while the page scrolls or zooms (writing moves the view down).
+  const ring = h('div', { class: 'glow-ring' });
+  const place = () => { const [x, y] = editor.pageToClient(g.x, g.y); ring.style.left = `${x}px`; ring.style.top = `${y}px`; };
+  place(); document.body.append(ring);
+  const end = performance.now() + 2600;
+  const follow = () => { if (!ring.isConnected) return; if (performance.now() > end || editor.page !== page) return ring.remove(); place(); requestAnimationFrame(follow); };
+  requestAnimationFrame(follow);
 };
 let replayTimer = null;
 app.offerReplay = page => {

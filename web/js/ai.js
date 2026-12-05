@@ -35,6 +35,40 @@ const snap = (s, y) => s.g.top + Math.max(0, Math.ceil((y - s.g.top) / s.g.step)
 
 // Splits an answer at "section" parts. A section is a lesson (needs a visual) when it has a heading,
 // a section title, or explanation text; feedback, scores, tracing and handwriting notes are not.
+// A picture built on the device from the lesson's own points, when no textbook diagram was found and
+// the AI could not draw one in time: nested rings for layers, a top-to-bottom chain for steps, otherwise
+// a mind map. It never needs the network, so every lesson section always has a visual.
+export function localVisual(sec, topic) {
+  const textOf = p => String(p.text || p.title || '');
+  const words = sec.parts.filter(p => /heading|title|section|text|bullet|step/i.test(p.type || '')).map(textOf);
+  const all = words.join(' ');
+  const items = [];
+  for (const line of sec.parts.filter(p => /^(bullet|step|text|list)$/i.test(String(p.type || ''))).flatMap(p => Array.isArray(p.items) ? p.items.map(String) : [textOf(p)])) {
+    const m = line.replace(/^\s*(?:[•*-]|\(?\d+[.)])\s*/, '').match(/^([^.:;,–—-]{2,32}?)\s*(?:\s[-–—]\s|:)\s*\S/);
+    if (m && m[1].trim().split(/\s+/).length <= 4) items.push(m[1].trim().replace(/^the\s+/i, '').replace(/^./, c => c.toUpperCase()));
+  }
+  const title = String(sec.title || topic || 'Topic').replace(/^(what|how|why) (are|is|do|does) (the )?/i, '').replace(/\?$/, '').slice(0, 40);
+  if (items.length >= 2 && /\blayers?\b|\bshells?\b|\bspheres?\b|\bcore\b|\bcrust\b/i.test(all)) {
+    const n = Math.min(items.length, 6), shapes = [], labels = [];
+    for (let i = 0; i < n; i++) {
+      const R = 95 - i * (80 / n), r = i === n - 1 ? 0 : 95 - (i + 1) * (80 / n);
+      shapes.push({ shape: 'circle', x: 100, y: 100, r: R, shade: i % 2 ? 'light' : 'none' });
+      // All points on one line out from the centre, so the labels stack in the same order as the rings.
+      const a = -35 * Math.PI / 180, mid = (R + r) / 2;
+      labels.push({ text: items[i], x: 100 + Math.cos(a) * mid, y: 100 + Math.sin(a) * mid });
+    }
+    return { type: 'diagram', kind: 'sketch', w: 200, h: 200, shapes, labels, title, local: true };
+  }
+  if (items.length >= 2) {
+    const ordered = /\bstep|\bthen\b|\bnext\b|\bfirst\b|\bfinally\b|going down|in order|\bstage/i.test(all) || sec.parts.some(p => /^step$/i.test(String(p.type || '')));
+    if (ordered) return { type: 'diagram', kind: 'flowchart', direction: items.length > 4 ? 'TB' : 'LR', nodes: items.slice(0, 7).map((l, i) => ({ id: 'n' + i, label: l })), edges: items.slice(1, 7).map((_, i) => ({ from: 'n' + i, to: 'n' + (i + 1) })), local: true };
+    return { type: 'diagram', kind: 'mindmap', center: title, branches: items.slice(0, 6).map(l => ({ label: l })), local: true };
+  }
+  // No list: the key ideas, one per sentence, around the topic.
+  const ideas = all.split(/(?<=[.!?])\s+/).map(x => x.replace(/[.!?]+$/, '').split(/\s+/).slice(0, 5).join(' ')).filter(x => x.length > 6).slice(0, 4);
+  return ideas.length >= 2 ? { type: 'diagram', kind: 'mindmap', center: title, branches: ideas.map(l => ({ label: l })), local: true } : null;
+}
+
 function sections(parts) {
   const out = [{ title: '', parts: [] }];
   const isDia = p => String(p.type || '').toLowerCase() === 'diagram' || (p.kind && !p.type);
@@ -149,7 +183,8 @@ export class MagicWriter {
     if (reals.length) {
       this.app.aiStatus('Finding a diagram');
       await Promise.all(reals.map(async p => {
-        try { p._real = await this.app.realDiagram(String(p.search || p.topic || p.query || s.question || ''), (p.labels || []).map(String).slice(0, 8)); } catch { p._real = null; }
+        const find = this.app.realDiagram(String(p.search || p.topic || p.query || s.question || ''), (p.labels || []).map(String).slice(0, 8)).catch(() => null);
+        p._real = await Promise.race([find, new Promise(r => setTimeout(() => r(null), 7000))]);   // a late result is kept for next time
         if (!p._real) { p.kind = 'none'; return; }
         (s.realUsed ||= []).push({ search: String(p.search || p.topic || ''), source: p._real.source?.title || '' });
         // The AI check: once per diagram (verdicts are saved and shared), before any child sees it.
@@ -157,15 +192,16 @@ export class MagicWriter {
         const pending = candidateLabels(r, want).filter(l => !(r.verified && l.part in r.verified));
         if (!pending.length || !provider?.vision) return;
         this.app.aiStatus('Checking the diagram');
-        try {
-          const ctrl = new AbortController(), stop = () => ctrl.abort(), timer = setTimeout(stop, 25000);
-          s.ctrl.signal.addEventListener('abort', stop);
-          const res = await checkDiagram(provider, r, { topic: String(p.search || p.topic || s.question || ''), want, signal: ctrl.signal });
-          clearTimeout(timer); s.ctrl.signal.removeEventListener('abort', stop);
-          if (!res.topicOk) { p._real = null; p.kind = 'none'; this.app.reportDiagram?.(String(p.search || p.topic || ''), r, { topicOk: false }); return; }
-          r.verified = { ...(r.verified || {}), ...res.verdicts };
-          this.app.reportDiagram?.(String(p.search || p.topic || ''), r, { verdicts: res.verdicts });
-        } catch { /* no check possible: only labels with real pointer lines are shown */ }
+        // The check keeps running after the learner's 6-second wait and saves its verdicts for everyone after.
+        const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 30000);
+        const q = String(p.search || p.topic || '');
+        const check = checkDiagram(provider, r, { topic: String(p.search || p.topic || s.question || ''), want, signal: ctrl.signal })
+          .then(res => { this.app.reportDiagram?.(q, r, res.topicOk ? { verdicts: res.verdicts } : { topicOk: false }); return res; })
+          .catch(() => null).finally(() => clearTimeout(timer));
+        const res = await Promise.race([check, new Promise(r => setTimeout(() => r(null), 6000))]);
+        if (!res) return;   // not checked in time: only labels with real pointer lines are shown
+        if (!res.topicOk) { p._real = null; p.kind = 'none'; return; }
+        r.verified = { ...(r.verified || {}), ...res.verdicts };
       }));
       if (this.session !== s) return;
     }
@@ -181,7 +217,8 @@ export class MagicWriter {
           const text = sec.parts.filter(p => /heading|title|section|text|bullet|step/i.test(p.type || '')).map(p => p.text || p.title || '').join(' ').slice(0, 900);
           let d = null;
           const fbSec = sec.parts.some(p => /^(feedback|verdict)$/i.test(String(p.type || '')));
-          try { d = await this.visualFor(provider, { topic: sec.title || (fbSec ? this.app.lesson()?.topic || this.app.lesson()?.check : '') || s.question, text, labels: old?.labels, real: old && old.search }, s, renders); } catch { /* text still follows */ }
+          try { d = await this.visualFor(provider, { topic: sec.title || (fbSec ? this.app.lesson()?.topic || this.app.lesson()?.check : '') || s.question, text, labels: old?.labels, real: old && old.search }, s, renders); } catch { /* the local picture follows */ }
+          if (!d) { const l = localVisual(sec, s.question); if (l && renders(l)) d = l; }
           if (!d) return;
           if (old) { for (const k of Object.keys(old)) delete old[k]; Object.assign(old, d); }
           else parts.splice(parts.indexOf(sec.parts.find(p => /heading|title|section/i.test(p.type || '')) || sec.parts[0]) + 1, 0, d);
@@ -204,7 +241,7 @@ export class MagicWriter {
     const drawPart = parts.find(p => String(p.type || '').toLowerCase() === 'draw');
     if (drawPart) s.drawAfter = String(drawPart.subject || drawPart.text || '');
     if (factCheck) {
-      const res = await Promise.race([factCheck, new Promise(r => setTimeout(() => r(null), 8000))]);
+      const res = await Promise.race([factCheck, new Promise(r => setTimeout(() => r(null), 5000))]);
       if (this.session !== s) return;
       if (res?.fixes?.length) this.applyFixes(parts, res.fixes);
       if (res?.unsafe) {
@@ -276,9 +313,9 @@ Do not rewrite style or wording that is correct.`;
     const ctrl = new AbortController();
     const stop = () => ctrl.abort();
     s.ctrl.signal.addEventListener('abort', stop);
-    const timer = setTimeout(stop, 40000);
+    const timer = setTimeout(stop, 15000);
     try {
-    for (let attempt = 0; attempt < 2 && !ctrl.signal.aborted; attempt++) {
+    for (let attempt = 0; attempt < 1 && !ctrl.signal.aborted; attempt++) {
       const found = [];
       const parser = new PartParser(part => found.push(part));
       for await (const d of streamText(provider, { question: ask, history: [], system: SYSTEM_PROMPT + learnerContext(), kind: 'helper' }, ctrl.signal)) parser.push(d);
@@ -631,7 +668,8 @@ Read their writing in that context and decide:
 
   // "Your turn" question in a box, inviting the learner to write an answer and tap Check answer.
   layoutCheck(s, part) {
-    const text = String(part.text || part.question || '').trim();
+    // The model sometimes starts with "Your turn" (and the learner's name) itself; the box already says it.
+    const text = String(part.text || part.question || '').trim().replace(/^\s*your turn\b(?:,\s*[^:?]{1,24}:)?[\s,:.!-]*/i, '').replace(/^./, c => c.toUpperCase());
     if (!text) return;
     const color = this.ink(s, 'purple');
     // The question needs room under it for the learner's answer. If it won't fit, the plan is redone

@@ -55,3 +55,26 @@ test('lesson pages split at sections; lone titles join the next page', () => {
   assert.equal(sections([{ type: 'feedback', result: 'wrong' }, T('x'.repeat(100))])[0].lesson, true);
   assert.equal(sections([{ type: 'feedback', result: 'correct' }, T('x'.repeat(100))])[0].lesson, false);
 });
+
+test('a part pretty-printed over several lines (or fenced) is read, and a broken line does not swallow the lesson', async () => {
+  const { PartParser } = await import('../../web/js/providers.js');
+  const d = { type: 'diagram', kind: 'sketch', w: 200, h: 200, shapes: [{ shape: 'circle', x: 100, y: 100, r: 90 }], labels: [{ text: 'Crust', x: 100, y: 12 }] };
+  for (const text of [JSON.stringify(d, null, 2), '```json\n' + JSON.stringify(d, null, 2) + '\n```']) {
+    const out = []; const p = new PartParser(x => out.push(x)); p.push(text); p.end();
+    assert.equal(out.length, 1); assert.equal(out[0].shapes.length, 1);
+  }
+  const out = []; const p = new PartParser(x => out.push(x));
+  p.push('{"type":"diagram","kind":"flowchart",\nPlain prose line\n{"type":"text","text":"After."}\n'); p.end();
+  assert.deepEqual(out.map(o => o.text || o.type), ['diagram', 'Plain prose line', 'After.']);
+});
+
+test('when no picture can be found or drawn, one is built from the lesson itself', async () => {
+  const { localVisual } = await import('../../web/js/ai.js');
+  const B = t => ({ type: 'bullet', text: t });
+  const layers = localVisual({ title: 'Layers of the Earth', parts: [{ type: 'text', text: 'Our planet has 4 layers.' }, B('1. Crust - thin rocky skin.'), B('2. Mantle - hot rock.'), B('3. Outer core - liquid iron.'), B('4. Inner core - solid iron.')] });
+  assert.equal(layers.kind, 'sketch'); assert.deepEqual(layers.labels.map(l => l.text), ['Crust', 'Mantle', 'Outer core', 'Inner core']);
+  const steps = localVisual({ title: 'Making tea', parts: [{ type: 'text', text: 'First boil water, then:' }, B('Boil: heat the water.'), B('Steep: add the leaves.'), B('Pour: into a cup.')] });
+  assert.equal(steps.kind, 'flowchart'); assert.equal(steps.nodes.length, 3);
+  const ideas = localVisual({ title: 'Friction', parts: [{ type: 'text', text: 'Friction slows moving things down. Rough surfaces make more friction. Oil makes less friction.' }] });
+  assert.equal(ideas.kind, 'mindmap');
+});

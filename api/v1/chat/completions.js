@@ -24,7 +24,7 @@ export const POST = handle(async request => {
   // Helper requests are small background jobs (a backup drawing, tidying notes): never a full lesson.
   if (kind === 'helper') {
     if (hasImage) throw new HttpError(400, 'Helper requests cannot include images.');
-    body.max_tokens = Math.min(+body.max_tokens || 2500, 2500);
+    body.max_tokens = Math.min(+body.max_tokens || 6000, 6000);   // room for models that think before answering
   }
   if (kind === 'check') body.max_tokens = Math.min(+body.max_tokens || 900, 900); // a diagram check: short list of verdicts
   if (kind === 'review') {

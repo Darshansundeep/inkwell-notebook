@@ -73,7 +73,7 @@ export const KIT = {
 };
 
 export const KIT_NAMES = Object.keys(KIT);
-export const KIT_PROMPT = Object.entries(KIT).map(([k, v]) => `${k} (${v.desc})`).join('; ');
+export const KIT_PROMPT = Object.keys(KIT).join(', ');
 
 // Turns {"kit":"battery","x":..,"y":..,"s":..,"rot":..} into ordinary sketch shapes ({d, w, fill}) in the
 // sketch's own coordinates. Unknown names return null (the shape is skipped).

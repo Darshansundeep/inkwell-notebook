@@ -244,9 +244,32 @@ export class PartParser {
     let i;
     while ((i = this.buf.indexOf('\n')) >= 0) { this.line(this.buf.slice(0, i)); this.buf = this.buf.slice(i + 1); }
   }
-  end() { if (this.buf.trim()) this.line(this.buf); this.buf = ''; }
-  line(l) {
+  end() { if (this.buf.trim()) this.line(this.buf); this.buf = ''; if (this.multi) { const m = this.multi; this.multi = null; this.line(m.text.replace(/\n/g, ' '), true); } }
+  // How many braces/brackets are still open in a piece of JSON (ignoring those inside strings).
+  static depth(t, from = { d: 0, str: false, esc: false }) {
+    const st = { ...from };
+    for (const c of t) {
+      if (st.esc) { st.esc = false; continue; }
+      if (st.str) { if (c === '\\') st.esc = true; else if (c === '"') st.str = false; continue; }
+      if (c === '"') st.str = true; else if (c === '{' || c === '[') st.d++; else if (c === '}' || c === ']') st.d--;
+    }
+    return st;
+  }
+  line(l, whole = false) {
     l = l.trim();
+    // A part spread over several lines (models often pretty-print JSON): collect it until it closes.
+    if (this.multi) {
+      if (/^```/.test(l)) return;
+      // Not JSON any more (a broken part followed by prose): repair what was collected and go on.
+      if (l && !/^["{}\[\]\d-]|^(true|false|null)\b/.test(l)) { const m = this.multi; this.multi = null; this.line(m.text.replace(/\n\s*/g, ' '), true); return this.line(l); }
+      this.multi.text += '\n' + l; this.multi.st = PartParser.depth('\n' + l, this.multi.st);
+      if (this.multi.st.d <= 0 || this.multi.text.length > 60000) { const m = this.multi; this.multi = null; this.line(m.text.replace(/\n\s*/g, ' '), true); }
+      return;
+    }
+    if (!whole && !this.inThink && l.startsWith('{') && !l.includes('<think>')) {
+      const st = PartParser.depth(l);
+      if (st.d > 0 && (l === '{' || /[{\[,]$/.test(l))) { this.multi = { text: l, st }; return; }   // only a pretty-printed opening
+    }
     if (this.inThink) { if (!l.includes('</think>')) return; this.inThink = false; l = l.split('</think>').pop().trim(); }
     if (l.includes('<think>')) { if (!l.includes('</think>')) { this.inThink = true; return; } l = l.replace(/<think>.*<\/think>/s, '').trim(); }
     if (!l || /^```/.test(l) || l === '[' || l === ']') return;
