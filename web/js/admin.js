@@ -443,6 +443,12 @@ async function answers() {
     h('div', { class: 'a-row' }, chip('all', 'All'), chip('disliked', '👎 Disliked'), chip('liked', '👍 Liked'), chip('repeated', '🔁 Asked again')),
     threads.length ? h('div', { class: 'ans-list' }, ...threads.map(t => threadCard(t, seen))) : h('div', { class: 'a-empty' }, answerFilter === 'all' ? 'No lessons yet. They appear here as learners ask questions.' : 'Nothing here yet.'));
 }
+// Lessons saved before the handwriting was read back: the AI's reading of it is the first line of the answer.
+function shownQuestion(r) {
+  if (r.question && !/^\(handwritten question\)$/.test(r.question)) return r.question;
+  const first = String(r.response || '').split('\n')[0].trim();
+  return first && !first.startsWith('#') && !first.startsWith('[') && first.length < 200 ? first : (r.question || '(question)');
+}
 const KIND_ASK = { lesson: 'Asked', answer: 'Answered the "Your turn" question', hint: 'Asked for a hint', drawing: 'Asked about their drawing', review: 'Daily review' };
 function threadCard(t, seen) {
   const when = d => new Date(d).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -463,7 +469,7 @@ function turnView(r, seen) {
   seen.observe(pages);
   const text = h('div', { class: 'ans-text open hidden' }, String(r.response || ''));
   return h('div', { class: 'ans-turn' },
-    h('div', { class: 'ans-q' }, h('small', {}, KIND_ASK[r.kind] || 'Asked'), h('b', {}, r.question || '(question)')),
+    h('div', { class: 'ans-q' }, h('small', {}, KIND_ASK[r.kind] || 'Asked'), h('b', {}, shownQuestion(r))),
     h('div', { class: 'ans-a' },
       h('small', {}, `Inkwell answered · ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`),
       pages,
