@@ -274,6 +274,7 @@ export class Editor {
       if (this.sel) this.clearSelection();
       this.action = { ...base, kind: 'ink', pred: [], stroke: { tool: this.tool, color: this.color, size: this.size, pts: [x, y, this.pressure(e)] } };
       this.markDirty('live');
+      this.hooks.onInkStart?.();
     } else if (this.tool === 'eraser') {
       this.clearSelection();
       this.action = { ...base, kind: 'erase', before: this.page.strokes.slice(), erased: false };
@@ -339,6 +340,7 @@ export class Editor {
       this.addToCache(s);
       this.markDirty('live');
       this.changed();
+      this.hooks.onInk?.(s);
     } else if (a.kind === 'erase') {
       this.eraserPos = null;
       if (a.erased) {

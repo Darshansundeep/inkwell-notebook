@@ -29,9 +29,16 @@ const app = {
 // ---------------------------------------------------------------- editor & writer
 
 const editor = new Editor($('#stage'), {
-  onChange: page => { app.queueSave(page); },
+  onChange: page => { app.queueSave(page); markReady(); },
   onSelection: box => showSelMenu(box),
   onPen: () => renderFingerBtn(),
+  onInkStart: () => clearTimeout(interruptTimer),
+  // A real pen stroke (not a tap) while the AI answers pauses it; 2.5 s after the last stroke it reads the writing.
+  onInk: st => {
+    markReady();
+    if (writer.busy && !interrupting && isRealStroke(st)) writer.holdForLearner();
+    if (writer.paused) { clearTimeout(interruptTimer); interruptTimer = setTimeout(handleInterrupt, 2500); }
+  },
   onView: () => { if (editor.sel && !editor.action && !editor.pointers.size) showSelMenu(editor.selClientBox()); },
 });
 editor.fingerMode = settings.get('fingerMode') || 'auto';
@@ -42,12 +49,65 @@ app.narrate = text => {
   if (!settings.get('narrate') || !window.speechSynthesis) return;
   speechSynthesis.speak(new SpeechSynthesisUtterance(text));
 };
+// Status pill (in place of the Teach me button while the AI works): an ink line that keeps drawing itself.
 app.aiStatus = text => {
-  $('#ai-status').classList.toggle('hidden', !text);
-  if (text) $('#ai-status-text').textContent = text;
+  // While paused for the learner's writing, background steps (diagram search…) don't change the pill.
+  if (text && writer.paused && !/^(Paused|Reading)/.test(text)) text = 'Paused';
+  const pill = $('#ai-status');
+  pill.classList.toggle('hidden', !text);
+  if (text) {
+    $('#ai-status-text').textContent = text;
+    const paused = text === 'Paused';
+    pill.classList.toggle('paused', paused);
+    $('#ai-status-text').textContent = paused ? 'Paused while you write' : text;
+    $('#ai-ask-now').classList.toggle('hidden', !paused);
+    $('#ai-skip').classList.toggle('hidden', paused || text !== 'Writing');
+  }
   $('#start-btn').classList.toggle('busy', !!text);
+  if (text) $('#start-btn').classList.remove('ready');
   updateHintBtn();
 };
+
+// ---------------------------------------------------------------- writing while the AI answers
+
+// Writing on the page pauses the AI after its current sentence. When the learner stops writing (or taps
+// Ask now), the AI reads it in the context of its answer and decides whether to carry on or change course.
+let interruptTimer = null, interrupting = false;
+function isRealStroke(st) {
+  const P = st?.pts || [];
+  if (P.length < 6) return false;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); y0 = Math.min(y0, P[i + 1]); y1 = Math.max(y1, P[i + 1]); }
+  return Math.max(x1 - x0, y1 - y0) > 8;
+}
+async function handleInterrupt() {
+  clearTimeout(interruptTimer);
+  if (!writer.paused || interrupting) return;
+  interrupting = true;
+  try {
+    app.aiStatus('Reading what you wrote');
+    const taken = await writer.takeOver();
+    if (!taken) return;
+    const strokes = editor.page.strokes.filter(st => !st.ai && st.t > taken.startedAt);
+    const p = currentProvider();
+    if (!strokes.length || !p?.vision) {
+      if (taken.remaining.length) writer.ask({ parts: taken.remaining, resume: true, quiet: true, anchorY: editor.contentBottom() });
+      return;
+    }
+    const lines = inkLines(strokes);
+    const image = strokesImage(strokes, editor.page.template, 1100, lines);
+    if (app.nb) app.nb.lastAskAt = Date.now();
+    $('#start-btn').classList.remove('ready');
+    writer.ask({ question: '', image, anchorY: editor.contentBottom(), inkLines: lines, interrupt: taken });
+  } finally { interrupting = false; }
+}
+$('#ai-ask-now').onclick = () => handleInterrupt();
+
+// The Teach me / Check answer button lights up once there is new writing to send.
+function markReady() {
+  if (writer.busy) return;
+  $('#start-btn').classList.toggle('ready', questionInk().length > 0);
+}
 
 // ---------------------------------------------------------------- saving
 
@@ -523,6 +583,8 @@ function questionInk() {
 }
 
 $('#start-btn').onclick = () => {
+  if (writer.paused) return handleInterrupt();
+  $('#start-btn').classList.remove('ready');
   const p = currentProvider();
   if (!p) { if (account.hosted) return showAuth(); toast('First connect an AI model.', 4000); openSettings(); editProvider(null); return; }
   const strokes = questionInk();
@@ -642,7 +704,7 @@ const settingsTabs = (() => {
 // Writing focus: the toolbar and buttons step back while the pen is on the page.
 let focusTimer = null;
 $('#stage').addEventListener('pointerdown', () => { clearTimeout(focusTimer); $('#editor').classList.add('focus'); });
-for (const ev of ['pointerup', 'pointercancel']) $('#stage').addEventListener(ev, () => { clearTimeout(focusTimer); focusTimer = setTimeout(() => $('#editor').classList.remove('focus'), 1400); });
+for (const ev of ['pointerup', 'pointercancel']) $('#stage').addEventListener(ev, () => { clearTimeout(focusTimer); focusTimer = setTimeout(() => $('#editor').classList.remove('focus'), 700); });
 
 $('#lib-settings').onclick = openSettings;
 $('#settings-btn').onclick = openSettings;
@@ -1058,6 +1120,32 @@ setInterval(() => {
   const lim = breakLimit();
   if (lim && !breakNudged && sessionSecs() >= lim * 60 && !writer.busy) { breakNudged = true; proficiencyPop('break'); }
 }, 1000);
+
+// Tapping the session clock: take a break, or end the session with a short summary.
+async function endSession() {
+  writer.stop();
+  const mins = Math.max(1, Math.round(sessionSecs() / 60));
+  const since = sessionStart;
+  const log = (await learnlog.list()).filter(e => e.at >= since);
+  const answers = log.filter(e => e.kind === 'answer'), right = answers.filter(e => e.result === 'correct').length;
+  const topics = [...new Set(log.filter(e => e.topic).map(e => e.topic))].slice(0, 3);
+  const L = app.lesson();
+  if (L) app.setLesson({ ...L, awaiting: false, check: '', awaitingChoice: false, sinceCheckIn: 0 });
+  $('#choice-bar').classList.add('hidden'); $('#feedback').classList.add('hidden');
+  resetSession();
+  showPop({
+    title: 'Session ended', big: `${mins} min`,
+    text: answers.length ? `${right} of ${answers.length} answers right${topics.length ? ` · ${topics.join(', ')}` : ''}. Well done today!` : topics.length ? `You learned about ${topics.join(', ')}. Well done today!` : 'See you next time!',
+    actions: [{ label: 'Back to notebooks', primary: true, run: () => showLibrary() }, { label: 'Stay here' }], ttl: 15000,
+  });
+}
+function sessionMenu() {
+  const mins = Math.floor(sessionSecs() / 60);
+  showPop({ title: 'This session', big: `${mins} min`, text: 'Take a short break, or end the session for today.',
+    actions: [{ label: 'End session', run: endSession }, { label: 'Take a break', run: startBreak }, { label: 'Keep going', primary: true }], ttl: 12000 });
+}
+$('#session-timer').onclick = sessionMenu;
+$('#session-timer').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sessionMenu(); } };
 
 let breakTimer = null;
 function startBreak() {

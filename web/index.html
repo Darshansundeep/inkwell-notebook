@@ -101,7 +101,7 @@
         <button id="add-page" title="Add page"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <button id="goal-ring" class="goal-ring" title="Today's goal"></button>
-      <span id="session-timer" class="session-timer" title="Time learning since your last break"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><span>0:00</span></span>
+      <span id="session-timer" class="session-timer" role="button" tabindex="0" title="Session: take a break or end it"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><span>0:00</span></span>
       <button id="finger-btn" class="icon round" title="Finger: draw or scroll"></button>
       <button id="settings-btn" class="icon round" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
       <button id="more" class="icon round" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg></button>
@@ -115,10 +115,12 @@
   <div id="choice-bar" class="choice-bar hidden"></div>
   <button id="hint-btn" class="hint-fab hidden" title="Get a hint"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0012 3z"/></svg>Need a hint?</button>
 
-  <div id="ai-status" class="ai-status hidden">
-    <span class="pulse"></span><span id="ai-status-text">Thinking…</span>
-    <button id="ai-skip" class="chip">Skip animation</button>
-    <button id="ai-stop" class="chip">Stop</button>
+  <div id="ai-status" class="ai-pill hidden" role="status" aria-live="polite">
+    <svg class="ink-loop" viewBox="0 0 56 20" aria-hidden="true"><path d="M3 13 C 9 3, 13 17, 19 10 S 29 3, 33 11 S 43 17, 53 6"/></svg>
+    <span id="ai-status-text">Thinking</span>
+    <button id="ai-ask-now" class="pill-act hidden">Ask now</button>
+    <button id="ai-skip" class="pill-icon" title="Show the rest of the answer now" aria-label="Show the rest now"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6zM13 6l7 6-7 6z"/></svg></button>
+    <button id="ai-stop" class="pill-icon" title="Stop this answer" aria-label="Stop this answer"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
   </div>
 
   <div id="feedback" class="ai-status feedback hidden">

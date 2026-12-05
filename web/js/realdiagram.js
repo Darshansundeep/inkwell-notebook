@@ -43,6 +43,11 @@ export async function searchCommons(query, { fetchFn = fetch, headers = {}, excl
     + `&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiextmetadatafilter=LicenseShortName|Artist|LicenseUrl&format=json&origin=*`;
   const data = await getJSON(url, fetchFn, headers, deadline);
   const qw = new Set(words(query));
+  // Every key word of the topic must appear in the file name ("suspension" alone must not match a bridge
+  // when the topic is "car suspension").
+  const stem = w => w.replace(/(ies|es|s)$/, '');
+  const GENERIC = new Set(['human', 'the', 'and', 'diagram', 'parts', 'part', 'structure', 'anatomy', 'labelled', 'labeled', 'how', 'works', 'work', 'system', 'simple', 'basic']);
+  const need = [...qw].filter(w => !GENERIC.has(w)).map(stem);
   const out = [];
   for (const p of Object.values(data.query?.pages || {})) {
     const ii = p.imageinfo?.[0];
@@ -54,6 +59,8 @@ export async function searchCommons(query, { fetchFn = fetch, headers = {}, excl
     const license = strip(meta.LicenseShortName);
     if (!OK_LICENSE.test(license)) continue;
     const tw = words(title);
+    const have = new Set(tw.map(stem));
+    if (need.length && !need.every(w => have.has(w))) continue;
     let score = 20 - (p.index || 0) * 0.5;
     score += tw.filter(w => qw.has(w)).length * 4;
     if (/(^|[-_ (])en([)._ -]|$)|english/i.test(title)) score += 8;

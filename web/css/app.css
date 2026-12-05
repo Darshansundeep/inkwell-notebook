@@ -431,7 +431,7 @@ select { -webkit-appearance: none; appearance: none; padding-right: 34px !import
 /* writing focus: the chrome steps back while the pen is on the page */
 #editor .topbar, #editor .start-fab, #editor .hint-fab, #editor .choice-bar, #editor .ai-status { transition: opacity .45s ease, transform .45s ease; }
 #editor.focus .topbar { opacity: .14; transform: translateY(-4px); }
-#editor.focus .start-fab, #editor.focus .hint-fab, #editor.focus .choice-bar { opacity: .25; }
+#editor.focus .start-fab, #editor.focus .hint-fab, #editor.focus .choice-bar { opacity: .4; }
 #editor.focus .topbar:hover { opacity: 1; transform: none; }
 
 /* the main button */
@@ -475,3 +475,66 @@ dialog h3 { font-size: 22px; font-weight: 650; }
 .auth-go { border-radius: 12px; }
 .field-inline { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); font-weight: 500; white-space: nowrap; }
 .field-inline select { border: 1px solid transparent; background-color: var(--surface); box-shadow: 0 0 0 1px var(--line); border-radius: 10px; padding: 8px 12px; font-size: 14px; color: var(--ink); }
+
+/* ---------------------------------------------------------------- AI status pill (replaces the top bar) */
+.ai-pill { position: absolute; z-index: 3; right: 24px; bottom: calc(24px + var(--safe-bottom)); display: flex; align-items: center; gap: 6px;
+  min-height: 56px; padding: 0 8px 0 18px; border-radius: 999px; background: var(--ink, #1c1b19); color: #f6f3ec;
+  box-shadow: 0 10px 28px rgba(28, 24, 16, .22), 0 2px 6px rgba(28, 24, 16, .12); font-size: 15.5px; font-weight: 500; letter-spacing: -.01em;
+  animation: pill-in .28s ease both; }
+.ai-pill.hidden { display: none; }
+@keyframes pill-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+.ai-pill #ai-status-text { margin: 0 6px 0 2px; white-space: nowrap; }
+.ink-loop { width: 40px; height: 16px; flex: none; }
+.ink-loop path { fill: none; stroke: #9fb6f2; stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 70; stroke-dashoffset: 70; animation: ink-draw 1.9s cubic-bezier(.45, .05, .35, 1) infinite; }
+@keyframes ink-draw { 0% { stroke-dashoffset: 70; opacity: 1; } 60% { stroke-dashoffset: 0; opacity: 1; } 85% { stroke-dashoffset: 0; opacity: 0; } 100% { stroke-dashoffset: 70; opacity: 0; } }
+.ai-pill.paused .ink-loop path { animation: none; stroke-dashoffset: 0; stroke: #e7c46a; opacity: .9; }
+.pill-icon { width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.08); display: grid; place-items: center; cursor: pointer; }
+.pill-icon:hover { background: rgba(255,255,255,.16); }
+.pill-icon svg { width: 18px; height: 18px; fill: #f6f3ec; }
+.pill-icon.hidden, .pill-act.hidden { display: none; }
+.pill-act { height: 40px; padding: 0 16px; border-radius: 999px; border: 0; background: #f6f3ec; color: #1c1b19; font: inherit; font-weight: 600; cursor: pointer; }
+.start-fab.busy { visibility: hidden; }
+#editor.focus .ai-pill:not(.paused) { opacity: .35; }
+@media (max-width: 600px) { .ai-pill { right: 16px; bottom: calc(16px + var(--safe-bottom)); min-height: 50px; font-size: 14.5px; } .ink-loop { width: 32px; } }
+@media (prefers-reduced-motion: reduce) { .ink-loop path { animation: none; stroke-dashoffset: 0; } }
+
+/* Teach me / Check answer: clearly ready once there is new writing */
+.start-fab.ready { background: var(--accent, #2b55c9); box-shadow: 0 10px 28px rgba(43, 85, 201, .35), 0 2px 6px rgba(28, 24, 16, .12); }
+.start-fab.ready svg { fill: rgba(255,255,255,.55); }
+.start-fab.ready::after { content: ''; position: absolute; inset: -4px; border-radius: inherit; border: 2px solid var(--accent, #2b55c9); opacity: 0; animation: ready-ring 1.6s ease-out 2; pointer-events: none; }
+@keyframes ready-ring { 0% { opacity: .55; transform: scale(1); } 100% { opacity: 0; transform: scale(1.12); } }
+#editor.focus .start-fab.ready { opacity: .7; }
+.session-timer { cursor: pointer; }
+
+/* ---------------------------------------------------------------- narrow screens: toolbar in two rows, no sideways scrolling */
+@media (max-width: 860px) {
+  #editor { --tb-h: 108px; }
+  #editor .topbar { overflow: visible; flex-wrap: wrap; height: auto; min-height: var(--tb-h); row-gap: 6px; column-gap: 6px;
+    padding: 6px 10px 6px; align-content: center; justify-content: space-between; }
+  #editor .tb-left, #editor .tb-center, #editor .tb-right { display: contents; }
+  #editor .topbar::after { content: ''; order: 5; flex-basis: 100%; height: 0; }
+  /* row 1 */
+  #editor #back { order: 1; margin-right: auto; }
+  #editor .pagenav { order: 2; }
+  #editor #goal-ring, #editor #session-timer { order: 3; }
+  #editor #settings-btn, #editor #more { order: 4; }
+  /* row 2 */
+  #editor #tools { order: 6; }
+  #editor .tb-right > .pill:not(.pagenav):not(.paper-btn) { order: 7; }
+  #editor #paper-btn { order: 8; }
+  #editor #finger-btn { order: 3; }
+  #editor .session-timer span { display: none; }
+  #editor .pagenav .page-ind { white-space: nowrap; }
+}
+@media (max-width: 480px) {
+  #editor .topbar { column-gap: 4px; padding: 6px 6px; }
+  #editor .topbar .pill { padding: 3px; gap: 0; }
+  #editor .topbar .pill > button, #editor .topbar .icon.round, #editor .goal-ring, #editor .session-timer, #editor .paper-btn { width: 32px; height: 32px; min-width: 32px; padding: 0; justify-content: center; }
+  #editor .paper-btn .paper-icon { width: 20px; height: 24px; }
+  #editor .topbar .pill > button svg, #editor .topbar .icon.round svg { width: 19px; height: 19px; }
+  #editor .pagenav .page-ind { min-width: 46px; width: auto; font-size: 13px; padding: 0 4px; }
+  #editor .pill-sep { margin: 0 2px; }
+  #editor .ink-btn { width: 32px; height: 32px; }
+  #editor #tools { padding: 3px 4px; }
+}
+@media (max-width: 380px) { #editor #goal-ring { display: none; } }

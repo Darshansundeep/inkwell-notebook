@@ -32,6 +32,35 @@ export function verdict(part) {
 
 const snap = (s, y) => s.g.top + Math.max(0, Math.ceil((y - s.g.top) / s.g.step)) * s.g.step;
 
+// Splits an answer at "section" parts. A section is a lesson (needs a visual) when it has a heading,
+// a section title, or explanation text; feedback, scores, tracing and handwriting notes are not.
+function sections(parts) {
+  const out = [{ title: '', parts: [] }];
+  const isDia = p => String(p.type || '').toLowerCase() === 'diagram' || (p.kind && !p.type);
+  for (const p of parts) {
+    const t = String(p.type || '').toLowerCase();
+    const cur = out.at(-1);
+    // A "section" part, or a second heading after this section already has its diagram, starts a new page.
+    if (cur.parts.length && (t === 'section' || (/^(heading|title)$/.test(t) && cur.parts.some(isDia)))) out.push({ title: '', parts: [], explicit: t === 'section' });
+    const sec = out.at(-1);
+    if (!sec.title && /^(heading|title|section)$/.test(t)) sec.title = String(p.text || p.title || '');
+    sec.parts.push(p);
+  }
+  // A page holding only a heading (e.g. the title before "section" 1) joins the next page.
+  for (let i = out.length - 2; i >= 0; i--) if (out[i].parts.every(p => /^(heading|title)$/i.test(p.type || ''))) {
+    const [h] = out.splice(i, 1); out[i].parts.unshift(...h.parts); out[i].title = h.title || out[i].title; out[i].explicit = h.explicit;
+  }
+  // A heading with no diagram of its own (e.g. "Remember", "Key points") stays on the page before it.
+  for (let i = out.length - 1; i > 0; i--) if (!out[i].explicit && !out[i].parts.some(isDia)) out[i - 1].parts.push(...out.splice(i, 1)[0].parts);
+  for (const sec of out) {
+    const types = sec.parts.map(p => String(p.type || '').toLowerCase());
+    const explained = sec.parts.filter(p => /^(text|bullet|list|step|)$/.test(String(p.type || '').toLowerCase()) && !p.kind).map(p => String(p.text || '')).join(' ');
+    sec.lesson = (types.some(t => /^(heading|title|section)$/.test(t)) || explained.length > 120)
+      && !types.some(t => /^(feedback|verdict|score|grade|trace|choice|hint)$/.test(t));
+  }
+  return out.filter(sec => sec.parts.length);
+}
+
 export class MagicWriter {
   constructor(editor, app) {
     this.editor = editor;
@@ -40,7 +69,7 @@ export class MagicWriter {
   }
   get busy() { return !!this.session; }
 
-  async ask({ question, image, anchorY, quiet, parts: given, fresh, request, inkLines }) {
+  async ask({ question, image, anchorY, quiet, parts: given, fresh, request, inkLines, interrupt, resume }) {
     if (this.session) return;
     const ed = this.editor;
     ed.clearSelection();
@@ -54,7 +83,9 @@ export class MagicWriter {
       queue: [], cur: null, done: false, instant: settings.get('speed') === 'instant', pace: pace(), effect: settings.get('writeEffect') || 'fade',
       ctrl: new AbortController(), touched: new Set(), raw: '', question, typed: !!question && !quiet, last: 0, tip: null, pauseLeft: 0, k: phoneK,
       inkLines: inkLines || [], request: request || '', inkPage: page,
+      interrupt: interrupt || null, resume: !!resume, startedAt: Date.now(), paused: false, allParts: [], partNow: null,
     };
+    s.ready = new Promise(r => { s.readyDone = r; });
 
     // Where the answer starts: below the question (or below everything on the page).
     const bottom = fresh ? 0 : (anchorY ?? ed.contentBottom());
@@ -69,14 +100,14 @@ export class MagicWriter {
     const lines = freeLines >= fullLines * 0.45 ? freeLines : fullLines;
     const sc = hand.scale(base.xh * phoneK);
     const chars = Math.round((RIGHT - MARGIN_X) / (hand.measure('the quick brown fox jumps', sc) / 25));
-    const space = `\n\nSPACE: the whole answer must fit on ONE notebook page: about ${lines} handwritten lines of about ${chars} characters each, and the diagram uses roughly 6-9 of those lines. Keep within it.`;
+    const space = `\n\nSPACE: the answer (or each section of a multi-part answer) must fit on ONE notebook page: about ${lines} handwritten lines of about ${chars} characters each, and the diagram uses roughly 6-9 of those lines. Keep within it.`;
 
-    this.app.aiStatus('Thinking about how to explain it…');
+    this.app.aiStatus(resume ? 'Continuing' : interrupt ? 'Reading what you wrote' : 'Thinking');
     this.loop();
 
     const provider = this.app.currentProvider();
     const parts = given ? [...given] : [];
-    if (given) s.raw = given.map(x => JSON.stringify(x)).join('\n');
+    if (given && !resume) s.raw = given.map(x => JSON.stringify(x)).join('\n');
     else try {
       if (!provider) throw new Error('Add an AI model first: tap the gear icon, then "Add model".');
       const parser = new PartParser(part => parts.push(part));
@@ -95,51 +126,90 @@ export class MagicWriter {
       if (t === 'memory') memories.add(p.note || p.text, 'ai');
     }
     // Real textbook diagrams are fetched (and converted) before the page is planned.
-    const reals = parts.filter(p => String(p.type || '').toLowerCase() === 'diagram' && /^(real|textbook|photo)$/i.test(String(p.kind || '')));
+    const isDiagram = p => String(p.type || '').toLowerCase() === 'diagram' || (p.kind && !p.type);
+    const reals = parts.filter(p => isDiagram(p) && /^(real|textbook|photo)$/i.test(String(p.kind || '')));
     if (reals.length) {
-      this.app.aiStatus('Finding a textbook diagram…');
+      this.app.aiStatus('Finding a diagram');
       await Promise.all(reals.map(async p => {
         try { p._real = await this.app.realDiagram(String(p.search || p.topic || p.query || s.question || '')); } catch { p._real = null; }
+        if (!p._real) p.kind = 'none';
       }));
       if (this.session !== s) return;
-      // No textbook diagram exists for this topic: ask the model to draw its own labelled ink sketch.
-      for (const p of reals.filter(x => !x._real)) {
-        p.kind = 'none';
-        if (!provider || given) continue;
-        this.app.aiStatus('Drawing a diagram…');
-        try {
-          const sk = await this.sketchFor(provider, p, s);
-          if (sk) Object.assign(p, sk, { kind: 'sketch', type: 'diagram' });
-        } catch { /* the written explanation still follows */ }
+    }
+    // Every lesson section must be explained visually: a section whose diagram is missing, was not
+    // found, or does not draw gets one drawn by a second, small request.
+    if (provider && !given && !['hint', 'review'].includes(s.request)) {
+      const renders = p => { try { return !!layoutDiagram(hand, p, 1400); } catch { return false; } };
+      const missing = sections(parts).filter(sec => sec.lesson && !sec.parts.some(p => isDiagram(p) && renders(p)));
+      if (missing.length) {
+        this.app.aiStatus(missing.length > 1 ? 'Drawing the diagrams' : 'Drawing a diagram');
+        await Promise.all(missing.map(async sec => {
+          const old = sec.parts.find(p => isDiagram(p));
+          const text = sec.parts.filter(p => /heading|title|section|text|bullet|step/i.test(p.type || '')).map(p => p.text || p.title || '').join(' ').slice(0, 900);
+          let d = null;
+          try { d = await this.visualFor(provider, { topic: sec.title || s.question, text, labels: old?.labels, real: old && old.search }, s, renders); } catch { /* text still follows */ }
+          if (!d) return;
+          if (old) { for (const k of Object.keys(old)) delete old[k]; Object.assign(old, d); }
+          else parts.splice(parts.indexOf(sec.parts.find(p => /heading|title|section/i.test(p.type || '')) || sec.parts[0]) + 1, 0, d);
+        }));
         if (this.session !== s) return;
       }
     }
-    this.record(parts, page, s);
-    const plan = this.fit(s, parts, { startY, base, phoneK, pageEmpty: !bottom, forceFresh });
+    if (s.interrupt) {
+      // The model decides: carry on with the earlier answer ({"type":"continue"}), or drop it.
+      const isCont = p => /^(continue|resume)$/i.test(String(p.type || ''));
+      const cont = parts.some(isCont);
+      for (let i = parts.length - 1; i >= 0; i--) if (isCont(parts[i])) parts.splice(i, 1);
+      if (cont) s.after = s.interrupt.remaining;
+      else if (s.interrupt.remaining.some(p => /^(check|quiz|choice)$/i.test(String(p.type || '')))) {
+        const L = this.app.lesson();
+        if (L) this.app.setLesson({ ...L, awaiting: false, check: '', awaitingChoice: false }); // that question was never written
+      }
+      if (!parts.some(p => !/^(memory|question)$/i.test(String(p.type || '')))) { s.raw = ''; s.silent = true; s.readyDone(); this.finish(); return; }
+    }
+    if (!s.resume) this.record(parts, page, s);
+    const secs = sections(parts);
+    if (!secs.length) { s.done = true; s.allParts = parts; s.readyDone(); this.finish(); return; } // error or empty answer: never hang
+    const plan = this.fit(s, secs[0].parts, { startY, base, phoneK, pageEmpty: !bottom, forceFresh });
+    // Multi-part questions: every further section gets its own page, with its own diagram.
+    for (const sec of secs.slice(1, 4)) {
+      const more = this.fit({ ...s, question: '' }, sec.parts, { startY: null, base, phoneK, pageEmpty: false, forceFresh: true });
+      if (plan && more) { plan.queue.push(...more.queue); if (more.traceGuides?.length) plan.traceGuides = (plan.traceGuides || []).concat(more.traceGuides); }
+    }
     if (plan) { s.queue = plan.queue; s.k = plan.k; }
     if (plan?.traceGuides?.length) {
       // Remember the dotted guides so the learner's tracing can be scored on Submit.
       this.app.setLesson({ ...(this.app.lesson() || {}), trace: { guides: plan.traceGuides, text: plan.traceText }, awaiting: true, check: '' });
     }
-    if (s.queue.length) this.app.aiStatus(`Writing · ${provider?.model || ''}`);
+    s.allParts = parts;
+    s.readyDone();
+    if (s.queue.length) this.app.aiStatus('Writing');
     s.done = true;
     if (!s.queue.length && !s.cur) this.finish();
   }
 
-  // One labelled "sketch" diagram part, drawn by the model, for when no textbook diagram was found.
-  async sketchFor(provider, want, s) {
-    const topic = String(want.search || want.topic || s.question || '').slice(0, 120);
-    const labels = (want.labels || []).map(String).slice(0, 8);
-    const ask = `Draw ONE labelled textbook-style diagram of: ${topic}.` + (labels.length ? ` Label these parts: ${labels.join(', ')}.` : '') +
-      ` Reply with exactly one JSON line: a {"type":"diagram","kind":"sketch",...} part as described in the instructions. Show the real shape of the thing (side or cross-section view, as a textbook would), with accurate proportions. No other text.`;
-    const found = [];
-    const parser = new PartParser(part => found.push(part));
-    for await (const d of streamText(provider, { question: ask, history: [], system: SYSTEM_PROMPT + learnerContext() }, s.ctrl.signal)) parser.push(d);
-    parser.end();
-    const sk = found.find(x => String(x.type || '').toLowerCase() === 'diagram' && (x.shapes || x.parts || x.elements || x.paths));
-    if (!sk) return null;
-    const { type, kind, ...rest } = sk;
-    return rest;
+  // One diagram part for a lesson section that has no working visual. Tries twice.
+  async visualFor(provider, { topic, text, labels, real }, s, renders) {
+    const names = (labels || []).map(l => typeof l === 'string' ? l : l?.text).filter(Boolean).slice(0, 8);
+    const ask = `Lesson topic: ${String(topic || '').slice(0, 160)}\nWhat the lesson explains: ${text || '(see topic)'}\n\n` +
+      `Give the ONE diagram that best explains this visually, as a teacher would draw it on the board. ` +
+      (real ? `No textbook picture was available, so draw it yourself as a labelled "sketch" (true shape, side or cross-section view, textbook style).` : `Choose the most fitting kind from the instructions (sketch, flowchart, mindmap, timeline, table, fraction, numberline, groups, grid or bars); do not use "real".`) +
+      (names.length ? ` Label: ${names.join(', ')}.` : '') + ` Reply with exactly one JSON line, the diagram part, and nothing else.`;
+    const ctrl = new AbortController();
+    const stop = () => ctrl.abort();
+    s.ctrl.signal.addEventListener('abort', stop);
+    const timer = setTimeout(stop, 40000);
+    try {
+    for (let attempt = 0; attempt < 2 && !ctrl.signal.aborted; attempt++) {
+      const found = [];
+      const parser = new PartParser(part => found.push(part));
+      for await (const d of streamText(provider, { question: ask, history: [], system: SYSTEM_PROMPT + learnerContext() }, ctrl.signal)) parser.push(d);
+      parser.end();
+      const d = found.find(x => (String(x.type || '').toLowerCase() === 'diagram' || x.kind) && !/^(real|textbook|photo)$/i.test(String(x.kind || '')));
+      if (d && renders({ ...d, type: 'diagram' })) return { ...d, type: 'diagram' };
+    }
+    } finally { clearTimeout(timer); s.ctrl.signal.removeEventListener('abort', stop); }
+    return null;
   }
 
   // What is being taught right now, so new writing is read in that context.
@@ -183,6 +253,13 @@ export class MagicWriter {
     } else if (s.request === 'review') {
       out.push(`DAILY REVIEW: the learner is starting a quick review of topics learned on earlier days: ${(l.review || []).join(', ')}. Write a short friendly heading "Quick review" (subject "Review", topic "Review"), no diagram, then ONE short check question on one of these topics. Ask one question at a time, mixing the topics; mark each answer as usual. After three answers, use the check-in choice with options ["Review more", "Back to learning"].`);
     }
+    if (s.interrupt) out.push(`INTERRUPTION: you were in the middle of your answer when the learner wrote the attached ink on the page.
+Already written: ${s.interrupt.written || '(nothing yet)'}
+Not yet written: ${s.interrupt.rest || '(nothing - you had finished)'}
+Read their writing in that context and decide:
+- A note, copying, working along, or a doodle (not a request) -> reply with ONLY {"type":"question","text":"..."} and {"type":"continue"}; you then carry on where you stopped.
+- A question or comment about what you are explaining -> answer it briefly and clearly, with a small diagram if it helps and no check question; then end with {"type":"continue"} if the rest of your earlier answer is still useful.
+- A different request, "stop", or they show they already understand -> answer that instead, and do NOT add {"type":"continue"}; the rest of the earlier answer is dropped.`);
     if (s.inkLines.length > 1) out.push(`The learner's writing has ${s.inkLines.length} lines; they are numbered 1-${s.inkLines.length} from the top in the image.`);
     return out.length ? '\n\n' + out.join('\n') : '';
   }
@@ -235,9 +312,9 @@ export class MagicWriter {
   // ---------------------------------------------------------------- one-page planning
 
   // Lays the answer out at size factor k. Returns the plan; plan.overflow means it didn't fit.
-  plan(s, parts, { k, y0, fresh, base }) {
+  plan(s, parts, { k, y0, fresh, base, flow = false }) {
     const p = {
-      hand: s.hand, board: s.board, color: s.color, k, queue: [], overflow: false, planning: true, lastLineW: 0,
+      hand: s.hand, board: s.board, color: s.color, k, queue: [], overflow: false, planning: !flow, lastLineW: 0,
       g: { ...base, step: base.step * k, xh: base.xh * k, hxh: base.hxh * k },
     };
     p.y = y0 == null ? p.g.top : snap(p, y0);
@@ -249,7 +326,7 @@ export class MagicWriter {
     } else if (s.typed && settings.get('writeQuestion')) {
       this.layoutText(p, 'Q: ' + s.question, { xh: p.g.xh * 0.8, color: grey, size: 2.1 });
     }
-    for (const part of parts) this.layoutPart(p, part);
+    for (const part of parts) { p.queue.push({ type: 'part', part }); this.layoutPart(p, part); }
     return p;
   }
 
@@ -266,6 +343,12 @@ export class MagicWriter {
       }
       return best;
     };
+    // Phones: shrinking a whole lesson onto one small page makes it unreadable, so keep the writing
+    // large (at most a little smaller) and let a long answer flow onto the next page.
+    if (phoneK > 1) {
+      const fresh = forceFresh || (!pageEmpty && startY != null && startY > base.top + (BOTTOM - base.top) * 0.6);
+      return search(fresh ? null : startY, fresh, 0.8) || this.plan(s, parts, { k: phoneK * 0.8, y0: fresh ? null : startY, fresh, base, flow: true });
+    }
     // 1) below the question, shrinking a little if needed; 2) otherwise a fresh page.
     if (forceFresh) return search(null, true, 0.4) || this.plan(s, parts, { k: phoneK * 0.4, y0: null, fresh: true, base });
     return search(startY, false, pageEmpty ? 0.4 : 0.75)
@@ -329,10 +412,10 @@ export class MagicWriter {
     if (type === 'mark') return this.layoutMarkNote(s, part);
     if (type === 'trace') return this.layoutTrace(s, part);
     if (type === 'diagram' || part.kind) return this.layoutDiagram(s, part);
-    const text = String(part.text ?? part.content ?? '').trim();
+    const text = String(part.text ?? part.content ?? (type === 'section' ? part.title : '') ?? '').trim();
     if (!text) return;
     s.queue.push({ type: 'say', text });
-    if (type === 'heading' || type === 'title') {
+    if (type === 'heading' || type === 'title' || type === 'section') {
       if (s.y > s.g.top + s.g.step * 0.5 && !s.g.practice) s.y = snap(s, s.y + s.g.step * 0.5);
       const hc = s.board ? '#f6d96b' : s.color;
       this.layoutText(s, text, { xh: s.g.hxh, size: 3.4, color: hc });
@@ -565,7 +648,7 @@ export class MagicWriter {
   }
 
   async step(s, dt) {
-    if (s.paging) return;
+    if (s.paging || s.paused) return;
     if (s.effect === 'fade' && !s.instant) return this.stepFade(s, dt);
     if (s.pauseLeft > 0 && !s.instant) { s.pauseLeft -= dt; this.drawPen(s); return; }
     // Bigger writing (phones) has longer pen paths, so scale speed to keep the same letters per second.
@@ -581,6 +664,7 @@ export class MagicWriter {
           return;
         }
         if (next.type === 'say') { this.app.narrate(next.text); continue; }
+        if (next.type === 'part') { s.partNow = next.part; continue; }
         if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } continue; }
         if (next.type === 'pause') {
           if (s.instant) continue;
@@ -603,6 +687,7 @@ export class MagicWriter {
 
   // "Appear word by word": each word (or diagram stage) fades in, then holds for as long as writing it would take.
   async stepFade(s, dt) {
+    if (s.paused) return;
     const g = s.group;
     if (g) {
       g.t += dt;
@@ -626,6 +711,7 @@ export class MagicWriter {
         return;
       }
       if (next.type === 'say') this.app.narrate(next.text);
+      else if (next.type === 'part') s.partNow = next.part;
       else if (next.type === 'celebrate') { if (!s.celebrated) { s.celebrated = true; this.app.celebrate?.(); } }
       else if (next.type === 'pause') { s.pauseLeft = next.ms * s.pace.pause; return; }
     }
@@ -704,14 +790,59 @@ export class MagicWriter {
     const s = this.session;
     if (!s) return;
     this.session = null;
+    s.readyDone?.();
     this.editor.aiDraw = null;
     this.editor.markDirty('ai');
-    if (s.raw) {
+    if (s.after?.length) {
+      // Answered the learner's interruption; now carry on with the rest of the earlier answer.
+      const after = s.after;
+      if (s.raw) this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
+      setTimeout(() => this.ask({ parts: after, resume: true, quiet: true, anchorY: this.editor.contentBottom() }), 350);
+      return;
+    }
+    if (s.raw && !s.resume) {
       this.app.saveTurn({ q: s.question || '(handwritten question)', a: s.raw });
     }
     this.app.aiStatus(null);
+    if (s.silent) return;
     if (s.choice?.length) this.app.offerChoice?.(s.choice);
     else if (s.raw) this.app.offerFeedback?.(s.question || 'the handwritten question');
+  }
+
+  get paused() { return !!this.session?.paused; }
+
+  // The learner started writing: finish the sentence (or diagram) being written, then hold the pen.
+  holdForLearner() {
+    const s = this.session;
+    if (!s || s.paused) return;
+    s.paused = true;
+    if (s.group) { for (const c of s.group.items) this.commit(s, c); s.group = null; }
+    if (s.cur) { this.commit(s, s.cur); s.cur = null; }
+    while (s.queue.length && s.queue[0].type !== 'part' && s.queue[0].type !== 'page') {
+      const n = s.queue.shift();
+      if (n.type === 'stroke') this.commit(s, n);
+    }
+    s.pauseLeft = 0;
+    this.editor.aiDraw = null;
+    this.editor.markDirty('ai');
+    this.app.aiStatus('Paused');
+  }
+
+  // Ends the paused answer and returns what was written and what was still to come.
+  async takeOver() {
+    const s = this.session;
+    if (!s) return null;
+    await s.ready;
+    if (this.session !== s) return null;
+    const i = s.partNow ? s.allParts.indexOf(s.partNow) : -1;
+    const remaining = s.queue.some(x => x.type === 'stroke') ? s.allParts.slice(i + 1).filter(p => !/^(memory|question|mark)$/i.test(String(p.type || ''))) : [];
+    remaining.push(...(s.after || [])); // interrupted again while answering an interruption
+    const say = p => String(p.text || p.title || (/diagram/i.test(p.type || '') ? `[diagram: ${p.kind || ''} ${p.search || p.center || ''}]` : '')).trim();
+    const written = s.allParts.slice(0, i + 1).map(say).filter(Boolean).join(' / ').slice(0, 1500);
+    const rest = remaining.map(say).filter(Boolean).join(' / ').slice(0, 1500);
+    s.queue.length = 0; s.cur = null; s.done = true; s.silent = true;
+    this.finish();
+    return { remaining, written, rest, startedAt: s.startedAt };
   }
 
   skip() {

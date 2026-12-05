@@ -389,6 +389,7 @@ function sketch(hand, d, availW) {
 
 // Labels in columns beside a drawing, each with a pointer line to its part (anchors in layout coords).
 function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
+  let bottom = 0;
   const sides = { left: [], right: [] };
   for (const l of labels) (l.ax < ox + drawW / 2 ? sides.left : sides.right).push(l);
   const xh = 18, gapY = 46;
@@ -399,12 +400,14 @@ function placeLabels(hand, ops, labels, ox, drawW, labelW, phase = 3) {
       const m = measure(hand, l.text, labelW - 10, xh);
       const ty = Math.max(l.ay - m.h / 2, prev + 8);
       prev = ty + Math.max(m.h, gapY - 8);
+      bottom = Math.max(bottom, ty + m.h);
       const tx = side === 'left' ? ox - 22 : ox + drawW + 22;
       ops.push({ pts: roughEllipse(l.ax, l.ay, 3, 3), phase: phase - 1 });
       ops.push({ pts: roughLine(l.ax, l.ay, tx + (side === 'left' ? 4 : -4), ty + m.h / 2, 0.3), phase: phase - 1 });
       ops.push(...textOps(hand, l.text, tx, ty, labelW - 10, xh, side === 'left' ? 'right' : 'left', phase).ops);
     }
   }
+  return bottom;
 }
 
 // ---------------------------------------------------------------- real textbook diagram (from Wikimedia Commons)
@@ -426,9 +429,12 @@ function real(hand, d, availW) {
   };
   const want = (d.labels || []).map(str).filter(Boolean).slice(0, 8);
   const seen = new Set();
-  let labels = (want.length ? want.map(w => { const p = match(w); return p && { text: w, x: p.x, y: p.y }; }) : (r.parts || []).slice(0, 6).map(p => ({ text: p.name, x: p.x, y: p.y })))
+  const own = () => (r.parts || []).slice(0, 6).map(p => ({ text: p.name, x: p.x, y: p.y }));
+  let labels = (want.length ? want.map(w => { const p = match(w); return p && { text: w, x: p.x, y: p.y }; }) : own())
     .filter(l => l && !seen.has(`${l.x},${l.y}`) && seen.add(`${l.x},${l.y}`));
-  const labelW = labels.length ? 200 : 0;
+  // The AI's part names barely match this diagram: label it with the diagram's own names instead.
+  if (want.length && labels.length < Math.min(2, want.length)) { seen.clear(); labels = own().filter(l => !seen.has(`${l.x},${l.y}`) && seen.add(`${l.x},${l.y}`)); }
+  const labelW = labels.length ? Math.round(Math.max(110, Math.min(200, availW * 0.19))) : 0;
   let drawW = Math.min(availW - (labels.length ? labelW * 2 + 60 : 0), 720), k = drawW / r.w;
   if (r.h * k > 760) { k = 760 / r.h; drawW = r.w * k; }
   const ox = labels.length ? labelW + 30 + Math.max(0, (availW - labelW * 2 - 60 - drawW) / 2) : (availW - drawW) / 2;
@@ -439,10 +445,11 @@ function real(hand, d, availW) {
     ops.push({ pts, phase: 1, weight: Math.max(0.5, Math.min(1.8, s[0])), fast: true });
   }
   for (const h of r.hatch || []) ops.push({ pts: [ox + h[0] * k, h[1] * k, ox + h[2] * k, h[3] * k], phase: 2, thin: true, fast: true });
-  placeLabels(hand, ops, labels.map(l => ({ text: l.text, ax: ox + l.x * k, ay: l.y * k })), ox, drawW, labelW, 4);
+  const labelsBottom = placeLabels(hand, ops, labels.map(l => ({ text: l.text, ax: ox + l.x * k, ay: l.y * k })), ox, drawW, labelW, 4);
   const src = r.source || {};
   const credit = `Diagram: ${src.author || 'Wikimedia Commons contributors'}${src.license ? ' · ' + src.license : ''} · Wikimedia Commons`;
-  for (const o of textOps(hand, credit, ox + drawW / 2, r.h * k + 10, Math.max(drawW, 520), 11, 'center', 5).ops) ops.push({ ...o, grey: true });
+  // The credit goes under both the drawing and the lowest label, centred on the page.
+  for (const o of textOps(hand, credit, availW / 2, Math.max(r.h * k, labelsBottom) + 12, Math.min(availW, Math.max(drawW, 520)), 11, 'center', 5).ops) ops.push({ ...o, grey: true });
   return ops;
 }
 
