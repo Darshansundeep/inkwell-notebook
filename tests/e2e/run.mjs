@@ -17,10 +17,14 @@ const L = x => x.map(o => JSON.stringify(o)).join('\n');
 const REPLIES = [
   [/You check labelled textbook diagrams/, () => L([{ type: 'dot', n: 1, sees: 'x', match: true }, { type: 'topic', ok: true }])],
   [/You review short lessons/, () => L([{ type: 'fix', find: 'three chambers', replace: 'four chambers', why: 'fact' }])],
+  [/^(?=[\s\S]*Give the ONE diagram)(?=[\s\S]*layers of (the )?earth)/i, () => '```json\n' + JSON.stringify({ type: 'diagram', kind: 'sketch', w: 200, h: 200, shapes: [{ shape: 'circle', x: 100, y: 100, r: 90 }, { shape: 'circle', x: 100, y: 100, r: 40 }], labels: [{ text: 'Crust', x: 100, y: 12 }, { text: 'Core', x: 100, y: 100 }] }, null, 2) + '\n```'],
   [/Give the ONE diagram/, () => L([{ type: 'diagram', kind: 'flowchart', direction: 'LR', nodes: [{ id: 'a', label: 'Start' }, { id: 'b', label: 'End' }], edges: [{ from: 'a', to: 'b' }] }])],
   [/HINT REQUEST/, () => L([{ type: 'hint', text: 'Think about which side pumps blood to the body.' }])],
   [/INTERRUPTION/, () => L([{ type: 'question', text: 'why?' }, { type: 'text', text: 'ANSWERED the note.' }, { type: 'continue' }])],
   [/e2e-wrong/, () => L([{ type: 'feedback', result: 'wrong', mistake: 'mixed sides', text: 'Good try! Let us look again.' }, { type: 'text', text: 'The left ventricle pumps blood to the whole body through the aorta, while the right side sends blood to the lungs.' }, { type: 'check', text: 'Which side sends blood to the lungs?' }])],
+  // No textbook picture, and the AI's drawing comes back pretty-printed in a code block.
+  [/e2e-earth/, () => L([{ type: 'heading', text: 'Layers of the Earth', subject: 'Geography', topic: "Earth's layers" }, { type: 'diagram', kind: 'real', search: 'e2e no such diagram', labels: ['Crust'] },
+    { type: 'text', text: 'Our planet has 4 layers.' }, { type: 'bullet', text: '1. Crust - thin rocky skin.' }, { type: 'bullet', text: '2. Mantle - hot rock.' }, { type: 'bullet', text: '3. Outer core - liquid iron.' }, { type: 'bullet', text: '4. Inner core - solid iron.' }])],
   [/e2e-draw/, () => L([{ type: 'text', text: "Let's draw!" }, { type: 'draw', subject: 'cat' }])],
   [/.*/, () => L([{ type: 'heading', text: 'The heart', subject: 'Biology', topic: 'The heart' },
     { type: 'diagram', kind: 'sketch', w: 200, h: 120, shapes: [{ kit: 'bulb', x: 60, y: 60, s: 40 }, { d: 'M 80 60 L 140 60' }, { kit: 'cell', x: 160, y: 60, s: 40 }], labels: [{ text: 'Left ventricle', x: 60, y: 60 }, { text: 'Aorta', x: 160, y: 60 }] },
@@ -37,6 +41,7 @@ const mock = http.createServer((req, res) => {
     const text = JSON.stringify([msgs.find(m => m.role === 'system')?.content || '', msgs.filter(m => m.role === 'user').at(-1)?.content || '']);
     const [re, make] = REPLIES.find(([r]) => r.test(text));
     calls.push(re.source.slice(0, 24));
+    if (process.env.E2E_DEBUG && /ONE diagram/.test(re.source)) console.log('  debug ask:', re.source.slice(0, 50), '|', String(msgs.filter(m => m.role === 'user').at(-1)?.content).slice(0, 160).replace(/\n/g, ' '));
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     for (const c of make().match(/[\s\S]{1,80}/g)) res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: c } }] }) + '\n\n');
     res.write('data: [DONE]\n\n'); res.end();
@@ -126,6 +131,40 @@ try {
   const fit = await ph.p.evaluate(() => [document.querySelector('#editor .topbar').scrollWidth, innerWidth]);
   check('phone toolbar fits without sideways scrolling', fit[0] <= fit[1], fit.join(' / '));
   await ph.ctx.close();
+  // ---- no textbook picture found: the lesson still gets one (AI drawing sent over several lines)
+  const ea = await signedIn(); calls.length = 0;
+  await ea.p.click('#add-page'); await ea.p.waitForTimeout(300);
+  await ask(ea.p, 'e2e-earth what are the layers of earth');
+  if (process.env.E2E_DEBUG) console.log('  debug earth:', calls.join(' | '), await ea.p.evaluate(() => JSON.stringify([...new Set(window.__t.editor.page.strokes.filter(s => s.ai).map(s => s.color))])));
+  const drew = await ea.p.evaluate(() => window.__t.editor.page.strokes.filter(s => s.ai && s.color === '#24221e').length);
+  check('no textbook picture: a diagram is still drawn', drew > 3, `${drew} drawing strokes`);
+  // ---- a refresh starts on the home page, and Continue goes back
+  await ea.p.reload(); await ea.p.waitForTimeout(2500);
+  const home = await ea.p.isVisible('#library');
+  await continueLesson(ea.p);
+  check('refresh opens the home page; Continue returns to the notebook', home && await ea.p.isVisible('#editor'));
+  await ea.ctx.close();
+  // ---- admin fits the screen on iPad and phone (no sideways scrolling, pop-ups inside the screen)
+  if (process.env.E2E_ADMIN_USER) for (const [w, hgt] of [[1180, 820], [820, 1180], [390, 844]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: hgt } }), a = await ctx.newPage(); a.setDefaultTimeout(15000);
+    const errs = []; a.on('pageerror', e => errs.push(e.message));
+    await a.goto(BASE + '/admin'); await a.fill('#a-email', process.env.E2E_ADMIN_USER); await a.fill('#a-pass', process.env.E2E_ADMIN_PASS || ''); await a.click('#a-login-form button[type=submit]'); await a.waitForTimeout(1500);
+    const bad = [];
+    for (const t of await a.$$eval('#a-tabs [data-tab]', b => b.map(x => x.dataset.tab))) {
+      await a.evaluate(t => document.querySelector(`#a-tabs [data-tab=${t}]`).click(), t); await a.waitForTimeout(900);
+      const over = await a.evaluate(() => Math.max(document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll('.a-table-wrap')].map(x => x.scrollWidth - x.clientWidth)));
+      if (over > 2) bad.push(`${t} +${over}px`);
+      for (const btn of await a.$$('#a-body button:is(:text("Edit"), :text("Learning"), :text("Usage"))')) {
+        await btn.click().catch(() => {}); await a.waitForTimeout(700);
+        const d = await a.evaluate(() => { const d = document.querySelector('dialog[open]'); if (!d) return null; const r = d.getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth, sw: d.scrollWidth - d.clientWidth }; });
+        if (d && (d.l < -1 || d.r > d.w + 1 || d.sw > 2)) bad.push(`${t} pop-up off screen`);
+        await a.keyboard.press('Escape'); await a.waitForTimeout(250);
+        break;   // one pop-up of each kind per tab is enough
+      }
+    }
+    check(`admin fits a ${w}px screen`, !bad.length && !errs.length, [...bad, ...errs].join(', '));
+    await ctx.close();
+  }
 } catch (e) { check('suite ran to the end', false, e.message.split('\n')[0]); }
 
 await browser.close(); mock.close();

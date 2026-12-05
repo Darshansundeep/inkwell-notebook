@@ -150,3 +150,11 @@ code.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; backgro
 .m-foot .spacer { flex: 1; }
 .a-table-wrap.flat { box-shadow: none; border-radius: 0; background: transparent; }
 .a-table-wrap.flat.cards tr { box-shadow: 0 0 0 1px var(--line); }
+
+/* pop-ups never wider than the screen */
+#a-dlg { max-width: calc(100vw - 24px); box-sizing: border-box; }
+#a-dlg .field, #a-dlg .field input, #a-dlg .field select, #a-dlg .field textarea { min-width: 0; max-width: 100%; width: 100%; box-sizing: border-box; }
+#a-dlg select { text-overflow: ellipsis; }
+#a-dlg .grid3 > *, #a-dlg .dash-tiles > * { min-width: 0; }
+@media (max-width: 600px) { #a-dlg { padding-left: 16px; padding-right: 16px; } #a-dlg .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
+#a-dlg h3, #a-dlg h4, #a-dlg b, #a-dlg .hint, .m-card b, .a-table td b { overflow-wrap: anywhere; }

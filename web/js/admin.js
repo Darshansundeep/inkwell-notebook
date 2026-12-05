@@ -64,7 +64,9 @@ function render() {
 // Tables never scroll sideways: each cell is labelled with its column, and a table that doesn't fit
 // its space is shown as a list of cards instead (checked again when the screen turns or resizes).
 function fitTables() {
-  for (const wrap of $$('#a-body .a-table-wrap')) {
+  // Tables in pop-ups get the same treatment.
+  for (const t of $$('#a-dlg table.a-table')) if (!t.parentElement.classList.contains('a-table-wrap')) { const w = h('div', { class: 'a-table-wrap flat' }); t.replaceWith(w); w.append(t); }
+  for (const wrap of $$('#a-body .a-table-wrap, #a-dlg .a-table-wrap')) {
     const t = wrap.querySelector('table'); if (!t) continue;
     const heads = [...t.querySelectorAll('tr:first-child th')].map(th => th.textContent.trim());
     if (heads.length) for (const tr of t.querySelectorAll('tr')) [...tr.children].forEach((td, i) => { if (td.tagName === 'TD' && !td.hasAttribute('data-label')) td.dataset.label = heads[i] || ''; });
@@ -73,6 +75,7 @@ function fitTables() {
   }
 }
 new MutationObserver(() => requestAnimationFrame(fitTables)).observe(document.getElementById('a-body'), { childList: true, subtree: true });
+new MutationObserver(() => requestAnimationFrame(fitTables)).observe(document.getElementById('a-dlg'), { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
 new ResizeObserver(() => requestAnimationFrame(fitTables)).observe(document.getElementById('a-body'));
 
 function tile(label, value, sub) { return h('div', { class: 'tile' }, h('span', {}, label), h('b', {}, value), sub ? h('small', {}, sub) : null); }

@@ -48,7 +48,21 @@ export function localVisual(sec, topic) {
     if (m && m[1].trim().split(/\s+/).length <= 4) items.push(m[1].trim().replace(/^the\s+/i, '').replace(/^./, c => c.toUpperCase()));
   }
   const title = String(sec.title || topic || 'Topic').replace(/^(what|how|why) (are|is|do|does) (the )?/i, '').replace(/\?$/, '').slice(0, 40);
-  if (items.length >= 2 && /\blayers?\b|\bshells?\b|\bspheres?\b|\bcore\b|\bcrust\b/i.test(all)) {
+  // Layers of a round thing (Earth, Sun, atom, onion) are rings; other layers (skin, soil, leaf, sea,
+  // forest, atmosphere, rock) are flat bands stacked from top to bottom.
+  const layered = items.length >= 2 && /\blayers?\b|\bshells?\b|\bspheres?\b|\bcore\b|\bcrust\b|\bstrata\b|\bhorizons?\b/i.test(all);
+  const round = /\b(earth|planet|globe|sun|star|atom|onion|crust|core|mantle|nucleus|electron)\b/i.test(all) && !/\b(skin|soil|leaf|ocean|sea|forest|atmosphere|rock layers|sediment|epidermis|tissue)\b/i.test(title + ' ' + all);
+  if (layered && !round) {
+    const n = Math.min(items.length, 6), H = 180 / n, shapes = [], labels = [];
+    for (let i = 0; i < n; i++) {
+      shapes.push({ shape: 'rect', x: 20, y: 10 + i * H, w: 160, h: H, fill: i % 2 ? 'light' : undefined });
+      labels.push({ text: items[i], x: 150, y: 10 + i * H + H / 2 });
+    }
+    return { type: 'diagram', kind: 'sketch', w: 200, h: 200, shapes, labels, title, local: true };
+  }
+  if (layered) {
+    // Rings are drawn outside-in; a list that starts at the centre (nucleus, inner core) is turned round.
+    if (/nucleus|inner|core|cent(re|er)|kernel/i.test(items[0]) && !/outer/i.test(items[0])) items.reverse();
     const n = Math.min(items.length, 6), shapes = [], labels = [];
     for (let i = 0; i < n; i++) {
       const R = 95 - i * (80 / n), r = i === n - 1 ? 0 : 95 - (i + 1) * (80 / n);

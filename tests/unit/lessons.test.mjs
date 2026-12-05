@@ -78,3 +78,15 @@ test('when no picture can be found or drawn, one is built from the lesson itself
   const ideas = localVisual({ title: 'Friction', parts: [{ type: 'text', text: 'Friction slows moving things down. Rough surfaces make more friction. Oil makes less friction.' }] });
   assert.equal(ideas.kind, 'mindmap');
 });
+
+test('flat layers (skin, soil) are stacked bands, round ones (Earth, atom) are rings', async () => {
+  const { localVisual } = await import('../../web/js/ai.js');
+  const B = t => ({ type: 'bullet', text: t });
+  const skin = localVisual({ title: 'Layers of the skin', parts: [{ type: 'text', text: 'Skin has 3 layers.' }, B('Epidermis - the outer layer.'), B('Dermis - the middle layer.'), B('Hypodermis - the fat layer.')] });
+  assert.ok(skin.shapes.every(s => s.shape === 'rect')); assert.deepEqual(skin.labels.map(l => l.text), ['Epidermis', 'Dermis', 'Hypodermis']);
+  assert.ok(skin.labels[0].y < skin.labels[2].y, 'top layer first');
+  const soil = localVisual({ title: 'Soil layers', parts: [{ type: 'text', text: 'Soil forms in layers called horizons.' }, B('Topsoil: dark and rich.'), B('Subsoil: clay and minerals.'), B('Bedrock: solid rock.')] });
+  assert.equal(soil.shapes[0].shape, 'rect');
+  const atom = localVisual({ title: 'Inside an atom', parts: [{ type: 'text', text: 'An atom has a nucleus and electron shells.' }, B('Nucleus: protons and neutrons.'), B('Inner shell: up to 2 electrons.'), B('Outer shell: up to 8 electrons.')] });
+  assert.equal(atom.shapes[0].shape, 'circle'); assert.equal(atom.labels.at(-1).text, 'Nucleus', 'the nucleus is the centre ring');
+});
