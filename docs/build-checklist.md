@@ -8,7 +8,7 @@ Status: [ ] to do · [~] in progress · [x] done and tested
 
 ## A. Diagram correctness
 - [x] A1 Minimum quality bar: reject poorly fitting, wrong-subject (cancer staging etc.) and foreign-language files
-- [x] A2 Name matching: strict rules, opposite qualifiers, plurals, 30 textbook synonyms (AI naming via A3) to the diagram's own labels (synonyms, upper/lower, small/large)
+- [x] A2 Name matching: strict rules, opposite qualifiers (upper/lower, small/large…), plurals, 30 textbook synonyms; the AI names each part in A3
 - [x] A3 AI pre-check before showing: a vision model confirms each pointer; doubtful labels are removed; verdicts shared
 - [x] A4 Pointer placement: ignore backgrounds/label boxes, nearest leader, bent/bracket leaders, join two-line labels, remove stray leaders
 - [x] A5 Converter repairs: `<use>` of `<symbol>`, clip paths / viewBox, stricter drawn-lettering detection

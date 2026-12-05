@@ -7,6 +7,7 @@ import { uid } from './util.js';
 
 const KEY = 'inkwell.providers';
 
+import { KIT_PROMPT } from './kit.js';
 export const SYSTEM_PROMPT = `You are the AI tutor inside a paper notebook app. Your answer is HANDWRITTEN onto the page by an animated pen, and diagrams are sketched by hand, so keep it short and clear.
 
 OUTPUT FORMAT: JSON Lines only. Every line is one complete JSON object. No markdown, no code fences, no text outside JSON.
@@ -68,6 +69,7 @@ Rules:
   * a process or cycle -> flowchart; a topic overview -> mindmap; events in order -> timeline; a side-by-side comparison of features -> table.
   Never use boxes and arrows to show a physical object or a quantity.
   * "How does <machine / device / body part / natural feature> work?" -> ALWAYS show the thing itself first ("real", or a labelled "sketch" of its actual shape and parts). If the steps also matter, add them as a second section with a flowchart - never a flowchart alone.
+- KIT PARTS: in a "sketch", draw standard apparatus and symbols with ready-made parts instead of drawing them yourself: {"kit":"<name>","x":..,"y":..,"s":<size>,"rot":<degrees>} (centre x,y; size s in the sketch's units, about 20-40; parts that join with wires or lines have their ends at the left and right edge of the part). Connect them with plain lines {"d":"M .. L .."}. Always use kit parts for circuits, lab apparatus, simple machines, light and lenses, the solar system, weather and cells. Kit: ${KIT_PROMPT}.
 - SKETCH = TEXTBOOK PLATE. Draw it the way a scientific illustrator would in a school textbook, not as a cartoon:
   * Get the true proportions and silhouette first with a bold outline (w 1.6-2), using smooth curves, never just boxes and circles.
   * Then the inner structures in their real positions (e.g. heart: four chambers - right/left atria above, right/left ventricles below, the thick left ventricle wall, septum between them, valves, aorta arching up and over to the left, pulmonary artery, superior and inferior vena cava, coronary vessels on the surface).

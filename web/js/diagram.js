@@ -3,6 +3,7 @@
 import { rand } from './util.js';
 import { parsePath, hatchPolygon } from './svgpath.js';
 import { bestPart } from './realdiagram.js';
+import { expandKit } from './kit.js';
 
 const XH = 19; // x-height of diagram labels, page units
 
@@ -327,7 +328,8 @@ const num = (v, def = 0) => (Number.isFinite(+v) ? +v : def);
 // anchor points; the app draws it hand-sketched and puts labels on both sides with pointer lines.
 function sketch(hand, d, availW) {
   const W = Math.max(10, num(d.w ?? d.width, 100)), H = Math.max(10, num(d.h ?? d.height, 60));
-  const shapes = (d.shapes || d.parts || d.elements || d.paths || []).slice(0, 160);
+  // Kit parts ({"kit":"bulb",...}) become ordinary drawn shapes; everything else is drawn as given.
+  const shapes = (d.shapes || d.parts || d.elements || d.paths || []).slice(0, 160).flatMap(s => (s && s.kit ? expandKit(s) || [] : [s]));
   const labels = (d.labels || d.callouts || []).slice(0, 10).map(l => ({ text: str(l.text ?? l.label ?? l.name), x: num(l.x ?? l.at?.[0]), y: num(l.y ?? l.at?.[1]) })).filter(l => l.text);
   if (!shapes.length) return null;
   const labelW = 210;
